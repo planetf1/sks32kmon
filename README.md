@@ -8,10 +8,12 @@ HTML dashboard — no CLI, no SSH, no SNMP.
 API behaviour, especially write endpoints.
 
 **Read-write Switch Management.** Query system info, port status, traffic statistics,
-MAC tables, VLANs, STP, loop protection, and more — plus configure ports, VLANs,
-IGMP, storm control, mirroring, trunk/LACP, loop protection, STP, network settings,
-description, and manage config backups. Use `--dry-run` to preview changes without
-applying them, or `--mock` for local offline testing.
+MAC tables, VLANs (per-port PVID/frame type **and the tagged-VLAN database**), STP,
+loop protection, and more — plus configure ports, VLANs, the tagged-VLAN database
+(`set tag-vlan`), IGMP, storm control, mirroring, trunk/LACP, loop protection, STP,
+network settings, description, and manage config backups (backup/restore covers
+all config state incl. tag VLANs and loop protection). Use `--dry-run` to preview
+changes without applying them, or `--mock` for local offline testing.
 
 ---
 
@@ -30,6 +32,10 @@ sks3200 show ports
 
 # Traffic statistics (live refresh with rates)
 sks3200 show statistics --watch --interval 5
+
+# VLANs: per-port PVID/frame type and the tagged-VLAN database
+sks3200 show vlan
+sks3200 show tag-vlan
 
 # Live TUI Dashboard (monitoring with dark/light theme, sparklines, config editor)
 sks3200 monitor --interval 10
@@ -436,7 +442,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 | **Trunk config uses hardcoded `_1` suffix** (`write_models.rs:460-469`) | Setting trunk on ports 2–10 may misconfigure port 1 on real hardware. Serde renames are fixed to `portTypeId_1` / `Port_1_grpInd`. | Use the CLI `set trunk` command, not the TUI, for trunk config. Fix requires real hardware testing. |
 | **`set network --dhcp on` couples DHCP and auto-DNS** | Both `dhcpEnabled` and `autoDnsEnabled` are set from the single `--dhcp` flag. Cannot configure DHCP for IP with manual DNS (or vice versa). | Use the switch web UI for split DHCP/DNS config, or a future `--auto-dns` flag. |
 | **TUI Mirror editor only sets monitor port** | Source port mirror configuration (ingress/egress per-port) is not exposed in the TUI. Setting the TUI mirror field clears all source port config on real hardware. | Use `sks3200 set mirror --source-ingress "1,3"` for full mirror config. |
-| **TUI Loop Protection defaults not fetched from switch** | The TUI shows hardcoded defaults ("Off", "10", "2") rather than reading actual switch state. The GET endpoint exists but is not called. | Use `sks3200 set loop-protection` to read before editing. |
+| **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
+| **TUI Loop Protection defaults not fetched from switch** | ~~Fixed in 0.1.10~~ — the TUI now reads `GET /port_lock_cfg.json`. | — |
 | **`cmd_all` is incomplete** | The `show all` command omits trunk, IGMP, storm, and mirror sections. | Use individual `show` commands for complete output. |
 
 ## Architecture
