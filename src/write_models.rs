@@ -526,6 +526,8 @@ pub struct SwitchConfigSnapshot {
     pub port_mirror: crate::models::PortMirrorResponse,
     pub stp_config: crate::models::StpConfig,
     pub trunk_config: crate::models::TrunkConfigResponse,
+    #[serde(default)]
+    pub loop_protection_config: crate::models::LoopProtectionConfig,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

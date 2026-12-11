@@ -812,8 +812,7 @@ mod cli_tests {
 
     #[test]
     fn test_cli_args_set_tag_vlan_delete() {
-        let args =
-            Args::try_parse_from(["sks3200", "set", "tag-vlan", "20", "--delete"]).unwrap();
+        let args = Args::try_parse_from(["sks3200", "set", "tag-vlan", "20", "--delete"]).unwrap();
         match args.command {
             Command::Set(SetCommand::TagVlan {
                 vid,

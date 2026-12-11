@@ -1889,14 +1889,18 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
     });
     fields.push(ConfigField {
         label: "  Interval (s)".into(),
-        value: lp.map(|c| c.time_interval.clone()).unwrap_or_else(|| "?".into()),
+        value: lp
+            .map(|c| c.time_interval.clone())
+            .unwrap_or_else(|| "?".into()),
         is_header: false,
         section_idx: s,
         field_idx: 2,
     });
     fields.push(ConfigField {
         label: "  Recover (s)".into(),
-        value: lp.map(|c| c.recover_time.clone()).unwrap_or_else(|| "?".into()),
+        value: lp
+            .map(|c| c.recover_time.clone())
+            .unwrap_or_else(|| "?".into()),
         is_header: false,
         section_idx: s,
         field_idx: 3,
@@ -2008,11 +2012,11 @@ fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
 /// (section_idx, field_idx) of the per-port sections so apply_config_field
 /// works unchanged.
 const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
-    ("Status", 1, 1),   // section 2..=11 (ports), field 1
-    ("Speed", 1, 2),    // field 2
-    ("Flow", 1, 3),     // field 3
-    ("PVID", 2, 1),     // section 12..=21 (vlan ports), field 1
-    ("Frame", 2, 2),    // field 2
+    ("Status", 1, 1), // section 2..=11 (ports), field 1
+    ("Speed", 1, 2),  // field 2
+    ("Flow", 1, 3),   // field 3
+    ("PVID", 2, 1),   // section 12..=21 (vlan ports), field 1
+    ("Frame", 2, 2),  // field 2
 ];
 
 fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
@@ -2128,11 +2132,19 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     } else {
         "Keys: ↑↓=navigate  Enter=edit/expand  /=filter  a=apply  s=save  Tab=next pane  ←→=switch  t=theme  q=quit"
     };
-    lines.push(Line::from(vec![Span::styled(keys, Style::default().fg(app.theme.dim()))]));
+    lines.push(Line::from(vec![Span::styled(
+        keys,
+        Style::default().fg(app.theme.dim()),
+    )]));
     if !app.filter.is_empty() {
         lines.push(Line::from(vec![
             Span::styled(" filter: ", Style::default().fg(app.theme.warn())),
-            Span::styled(&app.filter, Style::default().fg(app.theme.fg()).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                &app.filter,
+                Style::default()
+                    .fg(app.theme.fg())
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled("  (Esc clears)", Style::default().fg(app.theme.dim())),
         ]));
     } else {
@@ -2164,10 +2176,16 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         let field = &fields[i];
         if field.is_header && field.section_idx == 2 && field.label == "── Ports ──" {
             // Merged ports table: header line, then rows of 5 cells
-            let marker = if app.collapsed.contains(&2) { "▶" } else { "▼" };
+            let marker = if app.collapsed.contains(&2) {
+                "▶"
+            } else {
+                "▼"
+            };
             lines.push(Line::from(Span::styled(
                 format!("  {} {}", marker, field.label),
-                Style::default().fg(app.theme.warn()).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(app.theme.warn())
+                    .add_modifier(Modifier::BOLD),
             )));
             i += 1;
             if app.collapsed.contains(&2) {
@@ -2209,7 +2227,9 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                         cell.value.clone()
                     };
                     let style = if is_cursor {
-                        Style::default().fg(app.theme.primary()).add_modifier(Modifier::BOLD)
+                        Style::default()
+                            .fg(app.theme.primary())
+                            .add_modifier(Modifier::BOLD)
                     } else {
                         Style::default().fg(app.theme.fg())
                     };
@@ -2239,7 +2259,11 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         };
 
         if field.is_header {
-            let marker = if app.collapsed.contains(&field.section_idx) { "▶" } else { "▼" };
+            let marker = if app.collapsed.contains(&field.section_idx) {
+                "▶"
+            } else {
+                "▼"
+            };
             lines.push(Line::from(vec![Span::styled(
                 format!("{}{} {}", cursor, marker, field.label),
                 Style::default()
@@ -2710,7 +2734,10 @@ mod tests {
     fn config_pane_fetches_tag_vlan() {
         let mut sd = mock_switch_data();
         sd.refresh(2, true); // active_pane == 2 (Config) force-fetches config data
-        let db = sd.tag_vlan.as_ref().expect("tag_vlan cached on Config pane");
+        let db = sd
+            .tag_vlan
+            .as_ref()
+            .expect("tag_vlan cached on Config pane");
         assert!(db.entry_for(1).is_some());
     }
 

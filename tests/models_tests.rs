@@ -705,7 +705,10 @@ fn test_tag_vlan_request_serialize_skips_none_and_false() {
     assert_eq!(v["VID"], 20);
     assert_eq!(v["TaggedPorts"], "2,7,8");
     assert!(v.get("UntaggedPorts").is_none());
-    assert!(v.get("Delete").is_none(), "Delete must be skipped when false");
+    assert!(
+        v.get("Delete").is_none(),
+        "Delete must be skipped when false"
+    );
 }
 
 #[test]

@@ -1013,8 +1013,22 @@ fn cmd_tag_vlan(client: &ApiClient, json: bool) -> Result<()> {
             " {} {} {} {}",
             pad_str(format!("VLAN_{}", e.vid), 8),
             pad_str(e.vid, 8),
-            pad_str(if e.tagged_ports.is_empty() { "-" } else { &e.tagged_ports }, 16),
-            pad_str(if e.untagged_ports.is_empty() { "-" } else { &e.untagged_ports }, 16),
+            pad_str(
+                if e.tagged_ports.is_empty() {
+                    "-"
+                } else {
+                    &e.tagged_ports
+                },
+                16
+            ),
+            pad_str(
+                if e.untagged_ports.is_empty() {
+                    "-"
+                } else {
+                    &e.untagged_ports
+                },
+                16
+            ),
         );
     }
     println!();
@@ -1061,7 +1075,13 @@ fn cmd_tag_vlan_set(
         if delete {
             println!("  {} VLAN {} deleted from tag database", "✓".green(), vid);
         } else {
-            println!("  {} VLAN {} updated (tagged={:?}, untagged={:?})", "✓".green(), vid, tagged, untagged);
+            println!(
+                "  {} VLAN {} updated (tagged={:?}, untagged={:?})",
+                "✓".green(),
+                vid,
+                tagged,
+                untagged
+            );
         }
     } else {
         println!("  {} Failed to update VLAN {}", "✗".red(), vid);

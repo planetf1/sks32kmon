@@ -442,10 +442,7 @@ impl MockSwitchClient {
         if request.delete {
             state.tag_vlan.vlans.remove(&key);
         } else {
-            let mut entry = state
-                .tag_vlan
-                .entry_for(request.vid)
-                .unwrap_or_default();
+            let mut entry = state.tag_vlan.entry_for(request.vid).unwrap_or_default();
             entry.vid = request.vid;
             if let Some(ref t) = request.tagged_ports {
                 entry.tagged_ports = t.clone();
@@ -453,7 +450,10 @@ impl MockSwitchClient {
             if let Some(ref u) = request.untagged_ports {
                 entry.untagged_ports = u.clone();
             }
-            state.tag_vlan.vlans.insert(key, serde_json::to_value(entry).unwrap());
+            state
+                .tag_vlan
+                .vlans
+                .insert(key, serde_json::to_value(entry).unwrap());
         }
         state.tag_vlan.vlan_num = state.tag_vlan.vlans.len() as u32;
         Ok(WriteResponse {
@@ -766,6 +766,7 @@ impl MockSwitchClient {
             port_mirror: state.port_mirror.clone(),
             stp_config: state.stp_config.clone(),
             trunk_config: state.trunk_config.clone(),
+            loop_protection_config: state.loop_protection_config.clone(),
         };
         serde_json::to_string_pretty(&snapshot).map_err(|e| anyhow::anyhow!(e))
     }
@@ -789,6 +790,7 @@ impl MockSwitchClient {
         state.port_mirror = snapshot.port_mirror;
         state.stp_config = snapshot.stp_config;
         state.trunk_config = snapshot.trunk_config;
+        state.loop_protection_config = snapshot.loop_protection_config;
 
         Ok(WriteResponse {
             result: Some("success".to_string()),

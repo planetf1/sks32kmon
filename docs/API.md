@@ -311,6 +311,7 @@ Response format TBD (not yet captured).
 | `GET /clear_statistics.json` | GET | (clears port counters; uses GET not POST) |
 | `POST /mac_clear_dynamic_mac_entries.json` | POST | `{}` (clears MAC table) |
 | `POST /port_vlan.json` | POST | Per-port VLAN (PVID, frame type) |
+| `POST /tag_vlan.json` | POST | Tagged-VLAN DB entry (VID, TaggedPorts, UntaggedPorts, Delete) — speculative, see §12b |
 | `POST /igmp_config.json` | POST | IGMP snooping (on/off, fast leave, flood) |
 | `POST /storm_ctrl_cfg.json` | POST | Storm control rates per-port (Kbps) |
 | `POST /port_mirror.json` | POST | Mirror destination + per-port source settings |

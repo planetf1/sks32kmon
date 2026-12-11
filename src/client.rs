@@ -398,6 +398,7 @@ impl SwitchClient {
             port_mirror: self.get_port_mirror()?,
             stp_config: self.get_stp_config()?,
             trunk_config: self.get_trunk_config()?,
+            loop_protection_config: self.get_loop_protection_config()?,
         };
         serde_json::to_string_pretty(&snapshot).context("Failed to serialize config snapshot")
     }
