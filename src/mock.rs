@@ -49,6 +49,7 @@ struct MockState {
 
     // Loop protection
     loop_status: LoopStatusResponse,
+    loop_protection_config: LoopProtectionConfig,
 
     // IGMP
     igmp_config: IgmpConfig,
@@ -164,6 +165,12 @@ impl MockSwitchClient {
                 viol_det_9: "0".to_string(),
                 viol_det_10: "0".to_string(),
             },
+            loop_protection_config: LoopProtectionConfig {
+                port_num: "10".to_string(),
+                detect_enable: "0".to_string(),
+                time_interval: "10".to_string(),
+                recover_time: "2".to_string(),
+            },
 
             igmp_config: IgmpConfig {
                 igmp: "on".to_string(),
@@ -261,6 +268,11 @@ impl MockSwitchClient {
     pub fn get_loop_status(&self) -> Result<LoopStatusResponse> {
         self.check_session()?;
         Ok(self.state.borrow().loop_status.clone())
+    }
+
+    pub fn get_loop_protection_config(&self) -> Result<LoopProtectionConfig> {
+        self.check_session()?;
+        Ok(self.state.borrow().loop_protection_config.clone())
     }
 
     pub fn get_stp_config(&self) -> Result<StpConfig> {

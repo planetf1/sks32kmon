@@ -240,6 +240,20 @@ pub struct TrunkConfigResponse {
 // Loop Protection / STP
 // ---------------------------------------------------------------------------
 
+/// Loop protection config — `GET /port_lock_cfg.json`
+/// **Confidence: speculative** (field names follow LoopProtectionRequest)
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct LoopProtectionConfig {
+    #[serde(rename = "PortNum", default)]
+    pub port_num: String,
+    #[serde(rename = "detect_enable", default)]
+    pub detect_enable: String,
+    #[serde(rename = "time_interval", default)]
+    pub time_interval: String,
+    #[serde(rename = "recover_time", default)]
+    pub recover_time: String,
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct LoopStatusResponse {
     #[serde(rename = "PortNum")]

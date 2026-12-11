@@ -50,6 +50,7 @@ struct SwitchData {
     storm_control: Option<StormControlResponse>,
     port_mirror: Option<PortMirrorResponse>,
     trunk_config: Option<TrunkConfigResponse>,
+    loop_protection_config: Option<LoopProtectionConfig>,
 }
 
 impl SwitchData {
@@ -85,6 +86,7 @@ impl SwitchData {
             tag_vlan: None,
             stp_config: None,
             igmp_config: None,
+            loop_protection_config: None,
             storm_control: None,
             port_mirror: None,
             trunk_config: None,
@@ -305,6 +307,11 @@ impl SwitchData {
                     );
                     fetch_cfg!(port_mirror, self.client.get_port_mirror(), "Port mirror");
                     fetch_cfg!(trunk_config, self.client.get_trunk_config(), "Trunk");
+                    fetch_cfg!(
+                        loop_protection_config,
+                        self.client.get_loop_protection_config(),
+                        "Loop protection"
+                    );
                     if let Some(e) = cfg_err {
                         if self.error.is_none() {
                             self.error = Some(format!("Config: {}", e));
@@ -558,6 +565,10 @@ struct TuiApp {
     config_scroll: usize, // scroll offset in config pane
     editing: bool,
     edit_buffer: String,
+    // Config pane UX: collapsible sections + text filter
+    collapsed: std::collections::HashSet<usize>, // collapsed section_idx values
+    filter: String,
+    filter_mode: bool,
 }
 
 impl TuiApp {
@@ -628,6 +639,11 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
         config_scroll: 0,
         editing: false,
         edit_buffer: String::new(),
+        // Storm (24-33) and Trunk (35-44) per-port sections start collapsed;
+        // ports table (section 2) starts expanded.
+        collapsed: (24..=33).chain(35..=44).collect(),
+        filter: String::new(),
+        filter_mode: false,
     };
 
     app.refresh_all();
@@ -671,6 +687,29 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                             }
                             KeyCode::Char(c) => {
                                 app.edit_buffer.push(c);
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+
+                    // Filter input mode (Config pane)
+                    if app.filter_mode {
+                        match key.code {
+                            KeyCode::Esc => {
+                                app.filter_mode = false;
+                                app.filter.clear();
+                                app.config_cursor = 0;
+                            }
+                            KeyCode::Enter => {
+                                app.filter_mode = false;
+                                app.config_cursor = 0;
+                            }
+                            KeyCode::Backspace => {
+                                app.filter.pop();
+                            }
+                            KeyCode::Char(c) => {
+                                app.filter.push(c);
                             }
                             _ => {}
                         }
@@ -756,13 +795,23 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                         KeyCode::Char('-') | KeyCode::Char('_') => {
                             app.refresh_interval = (app.refresh_interval + 1).min(60);
                         }
-                        // Config pane: Enter to edit, a to apply, s to save
+                        // Config pane: Enter toggles section collapse on
+                        // headers, edits fields; '/' opens the filter
                         KeyCode::Enter if app.active_pane == 2 => {
                             let field = config_field_at(&app, app.config_cursor);
-                            if !field.is_header {
+                            if field.is_header {
+                                if app.collapsed.contains(&field.section_idx) {
+                                    app.collapsed.remove(&field.section_idx);
+                                } else {
+                                    app.collapsed.insert(field.section_idx);
+                                }
+                            } else {
                                 app.editing = true;
                                 app.edit_buffer = field.value.clone();
                             }
+                        }
+                        KeyCode::Char('/') if app.active_pane == 2 => {
+                            app.filter_mode = true;
                         }
                         KeyCode::Char('a') if app.active_pane == 2 => {
                             if let Err(e) = apply_all_config(&mut app) {
@@ -1475,6 +1524,7 @@ fn render_mac_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
 // ---------------------------------------------------------------------------
 
 /// Represents one row in the config editor: either a section header or a field.
+#[derive(Clone)]
 struct ConfigField {
     label: String,
     value: String,
@@ -1820,9 +1870,8 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
     }
 
     // --- Loop Protection ---
-    // NOTE: Shows hardcoded defaults rather than fetching from the switch.
-    // The GET /port_lock_cfg.json endpoint returns actual values but is not
-    // called here. FIXME: Add get_loop_protection_config() and fetch from switch.
+    // Loop Protection — real values from GET /port_lock_cfg.json
+    let lp = current.loop_protection_config.as_ref();
     fields.push(ConfigField {
         label: "── Loop Protection ──".into(),
         value: String::new(),
@@ -1830,23 +1879,24 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         section_idx: s,
         field_idx: 0,
     });
+    let lp_enabled = lp.map(|c| c.detect_enable == "1").unwrap_or(false);
     fields.push(ConfigField {
         label: "  Enabled".into(),
-        value: "Off".to_string(),
+        value: if lp_enabled { "On" } else { "Off" }.to_string(),
         is_header: false,
         section_idx: s,
         field_idx: 1,
     });
     fields.push(ConfigField {
         label: "  Interval (s)".into(),
-        value: "10".to_string(),
+        value: lp.map(|c| c.time_interval.clone()).unwrap_or_else(|| "?".into()),
         is_header: false,
         section_idx: s,
         field_idx: 2,
     });
     fields.push(ConfigField {
         label: "  Recover (s)".into(),
-        value: "2".to_string(),
+        value: lp.map(|c| c.recover_time.clone()).unwrap_or_else(|| "?".into()),
         is_header: false,
         section_idx: s,
         field_idx: 3,
@@ -1934,11 +1984,11 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
 }
 
 fn config_field_count(app: &TuiApp) -> usize {
-    config_fields(app).len()
+    visible_config_fields(app).len()
 }
 
 fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
-    let fields = config_fields(app);
+    let fields = visible_config_fields(app);
     fields.into_iter().nth(idx).unwrap_or(ConfigField {
         label: "─".into(),
         value: String::new(),
@@ -1946,6 +1996,108 @@ fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
         section_idx: 0,
         field_idx: 0,
     })
+}
+
+/// Apply collapse + filter to the flat field list.
+///
+/// - Collapsed sections show only their header.
+/// - The filter matches label or value (case-insensitive); headers stay
+///   visible when any of their fields match, or when the filter is empty.
+/// Port attribute order used for the merged Ports table columns:
+/// Status, Speed, Flow, PVID, Frame Type. Each cell keeps the original
+/// (section_idx, field_idx) of the per-port sections so apply_config_field
+/// works unchanged.
+const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
+    ("Status", 1, 1),   // section 2..=11 (ports), field 1
+    ("Speed", 1, 2),    // field 2
+    ("Flow", 1, 3),     // field 3
+    ("PVID", 2, 1),     // section 12..=21 (vlan ports), field 1
+    ("Frame", 2, 2),    // field 2
+];
+
+fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
+    let all = config_fields(app);
+    let f = app.filter.trim().to_lowercase();
+    let mut keep_section: std::collections::HashMap<usize, bool> = Default::default();
+    // Pre-compute which sections have a matching field
+    if !f.is_empty() {
+        for field in &all {
+            if !field.is_header
+                && (field.label.to_lowercase().contains(&f)
+                    || field.value.to_lowercase().contains(&f))
+            {
+                keep_section.insert(field.section_idx, true);
+            }
+        }
+    }
+
+    let mut out: Vec<ConfigField> = Vec::new();
+    let mut ports_emitted = false;
+    for field in &all {
+        let is_port_section = (2..=21).contains(&field.section_idx);
+        if is_port_section {
+            if field.is_header && !ports_emitted {
+                // Emit the synthetic merged table header once, then all cells
+                ports_emitted = true;
+                if app.collapsed.contains(&2) {
+                    out.push(ConfigField {
+                        label: "── Ports ──".into(),
+                        value: String::new(),
+                        is_header: true,
+                        section_idx: 2,
+                        field_idx: 0,
+                    });
+                    continue;
+                }
+                out.push(ConfigField {
+                    label: "── Ports ──".into(),
+                    value: String::new(),
+                    is_header: true,
+                    section_idx: 2,
+                    field_idx: 0,
+                });
+                // Cells: for each port, its attributes in column order
+                for port in 1..=10usize {
+                    for (attr, base, fidx) in PORT_TABLE_COLS {
+                        let sidx = match base {
+                            1 => 2 + port - 1,
+                            _ => 12 + port - 1,
+                        };
+                        if let Some(cell) = all
+                            .iter()
+                            .find(|x| !x.is_header && x.section_idx == sidx && x.field_idx == fidx)
+                        {
+                            let mut c = (*cell).clone();
+                            c.label = format!("P{} {}", port, attr);
+                            // filter check on the relabelled cell
+                            if !f.is_empty()
+                                && !c.label.to_lowercase().contains(&f)
+                                && !c.value.to_lowercase().contains(&f)
+                                && !format!("port {}", port).contains(&f)
+                            {
+                                continue;
+                            }
+                            out.push(c);
+                        }
+                    }
+                }
+            }
+            // skip original per-port section fields/headers
+            continue;
+        }
+        if field.is_header {
+            out.push(field.clone());
+            continue;
+        }
+        if app.collapsed.contains(&field.section_idx) {
+            continue;
+        }
+        if !f.is_empty() && !keep_section.contains_key(&field.section_idx) {
+            continue;
+        }
+        out.push(field.clone());
+    }
+    out
 }
 
 fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
@@ -1958,8 +2110,8 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         " [LIVE SWITCH] "
     };
 
-    let fields = config_fields(app);
-    let max_visible = (area.height as usize).saturating_sub(3);
+    let fields = visible_config_fields(app);
+    let max_visible = (area.height as usize).saturating_sub(4);
     let visible_start = app
         .config_cursor
         .saturating_sub(2)
@@ -1971,10 +2123,21 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         mock_label,
         Style::default().fg(Color::Red).bg(Color::White),
     )]));
-    lines.push(Line::from(vec![Span::styled(
-        "Keys: ↑↓=navigate  Enter=edit  a=apply  s=save  Tab=next pane  ←→=switch  t=theme  q=quit",
-        Style::default().fg(app.theme.dim()),
-    )]));
+    let keys = if app.filter_mode {
+        "FILTER: type to filter, Enter/Esc=done  |  ↑↓=navigate  Enter=edit/expand  a=apply  s=save  Tab=pane  ←→=switch  q=quit"
+    } else {
+        "Keys: ↑↓=navigate  Enter=edit/expand  /=filter  a=apply  s=save  Tab=next pane  ←→=switch  t=theme  q=quit"
+    };
+    lines.push(Line::from(vec![Span::styled(keys, Style::default().fg(app.theme.dim()))]));
+    if !app.filter.is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled(" filter: ", Style::default().fg(app.theme.warn())),
+            Span::styled(&app.filter, Style::default().fg(app.theme.fg()).add_modifier(Modifier::BOLD)),
+            Span::styled("  (Esc clears)", Style::default().fg(app.theme.dim())),
+        ]));
+    } else {
+        lines.push(Line::from(""));
+    }
 
     if app.editing {
         lines.push(Line::from(vec![
@@ -1996,12 +2159,72 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
 
     lines.push(Line::from(""));
 
-    for (i, field) in fields
-        .iter()
-        .enumerate()
-        .skip(visible_start)
-        .take(max_visible)
-    {
+    let mut i = visible_start;
+    while i < fields.len() && (i - visible_start) < max_visible {
+        let field = &fields[i];
+        if field.is_header && field.section_idx == 2 && field.label == "── Ports ──" {
+            // Merged ports table: header line, then rows of 5 cells
+            let marker = if app.collapsed.contains(&2) { "▶" } else { "▼" };
+            lines.push(Line::from(Span::styled(
+                format!("  {} {}", marker, field.label),
+                Style::default().fg(app.theme.warn()).add_modifier(Modifier::BOLD),
+            )));
+            i += 1;
+            if app.collapsed.contains(&2) {
+                continue;
+            }
+            // column header
+            lines.push(Line::from(vec![
+                Span::styled("      Port", Style::default().fg(app.theme.dim())),
+                Span::raw(" │ "),
+                Span::styled("Status", Style::default().fg(app.theme.dim())),
+                Span::raw(" │ "),
+                Span::styled("Speed", Style::default().fg(app.theme.dim())),
+                Span::raw(" │ "),
+                Span::styled("Flow", Style::default().fg(app.theme.dim())),
+                Span::raw(" │ "),
+                Span::styled("PVID", Style::default().fg(app.theme.dim())),
+                Span::raw(" │ "),
+                Span::styled("Frame", Style::default().fg(app.theme.dim())),
+            ]));
+            // collect cells until next header
+            let mut cells: Vec<(usize, &ConfigField)> = Vec::new();
+            let mut j = i;
+            while j < fields.len() && !fields[j].is_header {
+                cells.push((j, &fields[j]));
+                j += 1;
+            }
+            for (row, chunk) in cells.chunks(PORT_TABLE_COLS.len()).enumerate() {
+                let port_label = format!("P{}", row + 1);
+                let mut spans = vec![Span::styled(
+                    format!("  {:<5}", port_label),
+                    Style::default().fg(app.theme.fg()),
+                )];
+                for (col, (idx, cell)) in chunk.iter().enumerate() {
+                    spans.push(Span::raw(" │ "));
+                    let is_cursor = *idx == app.config_cursor && !app.editing;
+                    let val = if *idx == app.config_cursor && app.editing {
+                        app.edit_buffer.clone()
+                    } else {
+                        cell.value.clone()
+                    };
+                    let style = if is_cursor {
+                        Style::default().fg(app.theme.primary()).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(app.theme.fg())
+                    };
+                    spans.push(Span::styled(format!("{:<8}", val), style));
+                }
+                lines.push(Line::from(spans));
+                i += 1;
+                if (i - visible_start) >= max_visible {
+                    break;
+                }
+            }
+            i = j;
+            continue;
+        }
+        let field = &fields[i];
         let cursor = if i == app.config_cursor && !app.editing {
             "▶ "
         } else {
@@ -2016,8 +2239,9 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         };
 
         if field.is_header {
+            let marker = if app.collapsed.contains(&field.section_idx) { "▶" } else { "▼" };
             lines.push(Line::from(vec![Span::styled(
-                format!("{}{}", cursor, field.label),
+                format!("{}{} {}", cursor, marker, field.label),
                 Style::default()
                     .fg(app.theme.warn())
                     .add_modifier(Modifier::BOLD),
@@ -2034,6 +2258,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Span::raw(val_display),
             ]));
         }
+        i += 1;
     }
 
     let p = Paragraph::new(lines).block(
@@ -2587,6 +2812,72 @@ mod tests {
         assert!(!any_ok);
     }
 
+    fn bare_app(sd: SwitchData) -> TuiApp {
+        TuiApp {
+            switches: vec![sd],
+            current_switch: 0,
+            scroll_offset_port: 0,
+            scroll_offset_mac: 0,
+            active_pane: 2,
+            refresh_interval: 10,
+            theme: Theme::Dark,
+            config_cursor: 0,
+            config_scroll: 0,
+            editing: false,
+            edit_buffer: String::new(),
+            collapsed: std::collections::HashSet::new(),
+            filter: String::new(),
+            filter_mode: false,
+        }
+    }
+
+    #[test]
+    fn config_pane_renders_merged_ports_table() {
+        use ratatui::backend::TestBackend;
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let app = bare_app(sd);
+        let mut terminal = Terminal::new(TestBackend::new(140, 45)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
+            .collect();
+        assert!(text.contains("Ports"), "ports table header missing");
+        assert!(text.contains("PVID"), "table column missing");
+        assert!(text.contains("P10"), "port row missing");
+    }
+
+    #[test]
+    fn config_collapse_and_filter() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true); // populate config caches so sections have fields
+        let app = bare_app(sd);
+        let total = visible_config_fields(&app).len();
+        assert!(total > 20);
+
+        // Collapse section 0 (System): its non-header fields disappear
+        let mut sd2 = mock_switch_data();
+        sd2.refresh(2, true);
+        let mut app2 = bare_app(sd2);
+        app2.collapsed.insert(0);
+        let collapsed = visible_config_fields(&app2);
+        assert!(collapsed.len() < total);
+        assert!(collapsed.iter().any(|f| f.is_header && f.section_idx == 0));
+        assert!(!collapsed.iter().any(|f| !f.is_header && f.section_idx == 0));
+
+        // Filter "vlan" keeps only VLAN-related fields (plus headers)
+        let mut sd3 = mock_switch_data();
+        sd3.refresh(2, true);
+        let mut app3 = bare_app(sd3);
+        app3.filter = "vlan".to_string();
+        let filtered = visible_config_fields(&app3);
+        assert!(!filtered.is_empty());
+        assert!(filtered.iter().all(|f| f.is_header
+            || f.label.to_lowercase().contains("vlan")
+            || f.value.to_lowercase().contains("vlan")));
+    }
+
     #[test]
     fn theme_detects_light_terminal_from_colorfgbg() {
         assert!(Theme::from_colorfgbg(Some("0;15")) == Theme::Light);
@@ -2618,6 +2909,9 @@ mod tests {
                     config_scroll: 0,
                     editing: false,
                     edit_buffer: String::new(),
+                    collapsed: std::collections::HashSet::new(),
+                    filter: String::new(),
+                    filter_mode: false,
                 };
                 let mut terminal = Terminal::new(TestBackend::new(140, 45)).unwrap();
                 terminal.draw(|f| draw_ui(f, &app)).unwrap();

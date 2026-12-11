@@ -110,6 +110,13 @@ impl ApiClient {
         }
     }
 
+    pub fn get_loop_protection_config(&self) -> Result<LoopProtectionConfig> {
+        match self {
+            ApiClient::Real(c) => c.get_loop_protection_config(),
+            ApiClient::Mock(c) => c.get_loop_protection_config(),
+        }
+    }
+
     pub fn get_stp_config(&self) -> Result<StpConfig> {
         match self {
             ApiClient::Real(c) => c.get_stp_config(),

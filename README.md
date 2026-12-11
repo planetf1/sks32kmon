@@ -253,6 +253,11 @@ Keys: `q` to quit, `r` to refresh now, `t` to toggle the dark/light theme,
 configured switches, `+`/`-` to adjust the refresh rate (3–60 s, default 10 s),
 arrows to scroll, `Enter` to edit a field in the Config pane.
 
+Config pane: per-port settings render as one merged **Ports table**
+(Status / Speed / Flow / PVID / Frame per port). Section headers collapse
+with `Enter` (▼/▶); `/` opens a text filter; storm/trunk sections start
+collapsed. `a` applies, `s` saves to startup config.
+
 The theme paints its own background, so text stays readable whatever your
 terminal's colour scheme. The initial theme follows `COLORFGBG` where the
 terminal sets it, and defaults to dark otherwise.

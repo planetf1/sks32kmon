@@ -217,6 +217,12 @@ impl SwitchClient {
         self.get_json("port_trunk_cfg.json")
     }
 
+    /// Loop protection config — `GET /port_lock_cfg.json`
+    /// **Confidence: speculative**
+    pub fn get_loop_protection_config(&self) -> Result<LoopProtectionConfig> {
+        self.get_json("port_lock_cfg.json")
+    }
+
     // -- Write API calls ----------------------------------------------------
 
     /// Set device description — `POST /set_des.json`
