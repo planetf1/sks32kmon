@@ -2007,10 +2007,9 @@ fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
 /// - Collapsed sections show only their header.
 /// - The filter matches label or value (case-insensitive); headers stay
 ///   visible when any of their fields match, or when the filter is empty.
-/// Port attribute order used for the merged Ports table columns:
-/// Status, Speed, Flow, PVID, Frame Type. Each cell keeps the original
-/// (section_idx, field_idx) of the per-port sections so apply_config_field
-/// works unchanged.
+// Port attribute order for the merged Ports table. Each cell keeps the
+// original (section_idx, field_idx) of the per-port sections so
+// apply_config_field works unchanged.
 const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
     ("Status", 1, 1), // section 2..=11 (ports), field 1
     ("Speed", 1, 2),  // field 2
@@ -2218,10 +2217,10 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     format!("  {:<5}", port_label),
                     Style::default().fg(app.theme.fg()),
                 )];
-                for (col, (idx, cell)) in chunk.iter().enumerate() {
+                for &(idx, cell) in chunk.iter() {
                     spans.push(Span::raw(" │ "));
-                    let is_cursor = *idx == app.config_cursor && !app.editing;
-                    let val = if *idx == app.config_cursor && app.editing {
+                    let is_cursor = idx == app.config_cursor && !app.editing;
+                    let val = if idx == app.config_cursor && app.editing {
                         app.edit_buffer.clone()
                     } else {
                         cell.value.clone()
