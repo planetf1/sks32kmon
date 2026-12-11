@@ -2199,24 +2199,13 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let mut i = visible_start;
     while i < fields.len() && (i - visible_start) < max_visible {
         let field = &fields[i];
-        if field.is_header && field.section_idx == 2 && field.label == "── Ports ──" {
-            // Merged ports table: header line, then rows of 5 cells
-            let marker = if app.collapsed.contains(&2) {
-                "▶"
-            } else {
-                "▼"
-            };
-            lines.push(Line::from(Span::styled(
-                format!("  {} {}", marker, field.label),
-                Style::default()
-                    .fg(app.theme.warn())
-                    .add_modifier(Modifier::BOLD),
-            )));
-            i += 1;
-            if app.collapsed.contains(&2) {
-                continue;
-            }
-            // column header
+        // Port-table cells are recognized by section membership (2..=21), not by
+        // whether the section header is currently in the visible window — otherwise
+        // scrolling past the header degrades the table into a flat list.
+        let is_port_cell = !field.is_header && (2..=21).contains(&field.section_idx);
+        if is_port_cell && !app.collapsed.contains(&2) {
+            // Render the whole contiguous run of port cells as a table, starting
+            // with a small header so the table is identifiable when scrolled.
             lines.push(Line::from(vec![
                 Span::styled("      Port", Style::default().fg(app.theme.dim())),
                 Span::raw(" │ "),
@@ -2230,13 +2219,16 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Span::raw(" │ "),
                 Span::styled("Frame", Style::default().fg(app.theme.dim())),
             ]));
-            // collect cells until next header
             let mut cells: Vec<(usize, &ConfigField)> = Vec::new();
             let mut j = i;
-            while j < fields.len() && !fields[j].is_header {
+            while j < fields.len()
+                && !fields[j].is_header
+                && (2..=21).contains(&fields[j].section_idx)
+            {
                 cells.push((j, &fields[j]));
                 j += 1;
             }
+            let mut rows_rendered = 0usize;
             for (row, chunk) in cells.chunks(PORT_TABLE_COLS.len()).enumerate() {
                 let port_label = format!("P{}", row + 1);
                 let mut spans = vec![Span::styled(
@@ -2261,13 +2253,29 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     spans.push(Span::styled(format!("{:<8}", val), style));
                 }
                 lines.push(Line::from(spans));
-                i += 1;
-                if (i - visible_start) >= max_visible {
+                rows_rendered += 1;
+                if rows_rendered >= max_visible {
                     break;
                 }
             }
             i = j;
             continue;
+        }
+        if field.is_header && field.section_idx == 2 && field.label == "── Ports ──" {
+            // Merged ports table: header line, then rows of 5 cells
+            let marker = if app.collapsed.contains(&2) {
+                "▶"
+            } else {
+                "▼"
+            };
+            lines.push(Line::from(Span::styled(
+                format!("  {} {}", marker, field.label),
+                Style::default()
+                    .fg(app.theme.warn())
+                    .add_modifier(Modifier::BOLD),
+            )));
+            i += 1;
+            continue; // cells are rendered by the is_port_cell branch above
         }
         let field = &fields[i];
         let cursor = if i == app.config_cursor && !app.editing {
@@ -2919,6 +2927,31 @@ mod tests {
             filter: String::new(),
             filter_mode: false,
         }
+    }
+
+    #[test]
+    fn ports_table_stays_a_table_when_scrolled() {
+        use ratatui::backend::TestBackend;
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        // Move cursor into the middle of the ports table so visible_start
+        // lands past the section header — the table must still render as a
+        // table, not degrade into a flat list.
+        let fields = visible_config_fields(&app);
+        let first_cell = fields
+            .iter()
+            .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
+            .expect("port cells exist");
+        app.config_cursor = first_cell + 12;
+        let mut terminal = Terminal::new(TestBackend::new(140, 20)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
+            .collect();
+        assert!(text.contains("PVID"), "column header must render even when scrolled: {}", text);
+        assert!(text.contains("P5") || text.contains("P6") || text.contains("P7"), "port rows visible");
     }
 
     #[test]
