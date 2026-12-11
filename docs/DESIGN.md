@@ -111,6 +111,7 @@ valid session cookie obtained via `GET /authorize`.
 | `POST /set_des.json` | POST | Set device description |
 | `POST /system_reboot.json` | POST | Reboot switch |
 | `POST /network_settings_ipv4.json` | POST | Update IPv4 settings |
+| `POST /tag_vlan.json` | POST | Create/update/delete tagged-VLAN DB entry (**speculative** — field names assumed, confirm vs live capture) |
 
 ---
 
@@ -152,6 +153,21 @@ struct MacEntry {
     dynamic_portid: u32,
     dynamic_age_timer: u32,
 }
+```
+
+### 4.4 TagVlanResponse / TagVlanEntry (speculative field names)
+
+```rust
+struct TagVlanResponse {
+    vlan_num: u32,                                  // "VLAN_Num"
+    vlans: BTreeMap<String, TagVlanEntry>,          // flattened "VLAN_<vid>" keys
+}
+struct TagVlanEntry {
+    vid: u32,                 // "VID"
+    tagged_ports: String,    // "TaggedPorts"   comma-separated, e.g. "2,7,8"
+    untagged_ports: String,  // "UntaggedPorts" e.g. "6"
+}
+// Write: POST /tag_vlan.json body TagVlanRequest { VID, TaggedPorts?, UntaggedPorts?, Delete? }
 ```
 
 ---

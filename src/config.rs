@@ -201,13 +201,13 @@ pub fn generate_template() -> &'static str {
 #   password – Login password (required)
 
 [[switch]]
-name = "main"
+name = "switch1"
 host = "192.168.100.7"
 user = "admin"
 password = "changeme"
 
 [[switch]]
-name = "secondary"
+name = "switch2"
 host = "192.168.100.8"
 password = "changeme"
 "#

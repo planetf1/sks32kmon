@@ -151,6 +151,8 @@ pub enum ShowCommand {
     Trunk,
     /// VLAN configuration
     Vlan,
+    /// Tagged VLAN database (tag_vlan.json)
+    TagVlan,
     /// Spanning Tree Protocol status
     Stp,
     /// Loop protection status
@@ -199,6 +201,20 @@ pub enum SetCommand {
         /// Frame type: all, tagged, untagged
         #[arg(long, value_parser = ["all", "tagged", "untagged"])]
         frame_type: Option<String>,
+    },
+    /// Configure tagged VLAN database entry (tag_vlan.json)
+    TagVlan {
+        /// VLAN ID (1-4094)
+        vid: u32,
+        /// Comma-separated ports to carry tagged, e.g. 2,7,8
+        #[arg(long)]
+        tagged: Option<String>,
+        /// Comma-separated ports to carry untagged (access)
+        #[arg(long)]
+        untagged: Option<String>,
+        /// Delete this VLAN entry instead of updating
+        #[arg(long)]
+        delete: bool,
     },
     /// Configure IGMP snooping
     Igmp {
@@ -430,6 +446,7 @@ fn run_command_on(
             ShowCommand::StaticMac => cmd_static_mac(client, json),
             ShowCommand::Trunk => cmd_trunk(client, json),
             ShowCommand::Vlan => cmd_vlan(client, json),
+            ShowCommand::TagVlan => cmd_tag_vlan(client, json),
             ShowCommand::Stp => cmd_stp(client, json),
             ShowCommand::Loop => cmd_loop(client, json),
             ShowCommand::Igmp => cmd_igmp(client, json),
@@ -458,6 +475,19 @@ fn run_command_on(
                 pvid,
                 frame_type,
             } => cmd_vlan_set(client, json, *port, *pvid, frame_type.as_deref()),
+            SetCommand::TagVlan {
+                vid,
+                tagged,
+                untagged,
+                delete,
+            } => cmd_tag_vlan_set(
+                client,
+                json,
+                *vid,
+                tagged.as_deref(),
+                untagged.as_deref(),
+                *delete,
+            ),
             SetCommand::Igmp {
                 snooping,
                 fast_leave,
@@ -957,6 +987,88 @@ fn cmd_trunk(client: &ApiClient, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn cmd_tag_vlan(client: &ApiClient, json: bool) -> Result<()> {
+    let db = client.get_tag_vlan()?;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&db)?);
+        return Ok(());
+    }
+
+    println!(" {}", "TAGGED VLAN DATABASE".bold().white());
+    println!("{}", "╌".repeat(50));
+    println!(
+        " {} {} {} {}",
+        pad_str("VLAN", 8),
+        pad_str("VID", 8),
+        pad_str("Tagged Ports", 16),
+        pad_str("Untagged Ports", 16),
+    );
+    println!("{}", "─".repeat(50));
+    if db.entries().is_empty() {
+        println!("  (no entries)");
+    }
+    for e in db.entries() {
+        println!(
+            " {} {} {} {}",
+            pad_str(format!("VLAN_{}", e.vid), 8),
+            pad_str(e.vid, 8),
+            pad_str(if e.tagged_ports.is_empty() { "-" } else { &e.tagged_ports }, 16),
+            pad_str(if e.untagged_ports.is_empty() { "-" } else { &e.untagged_ports }, 16),
+        );
+    }
+    println!();
+    println!(" {} {}", "VLAN_Num:".dimmed(), db.vlan_num);
+    Ok(())
+}
+
+fn cmd_tag_vlan_set(
+    client: &ApiClient,
+    json: bool,
+    vid: u32,
+    tagged: Option<&str>,
+    untagged: Option<&str>,
+    delete: bool,
+) -> Result<()> {
+    if !(1..=4094).contains(&vid) {
+        anyhow::bail!("Invalid VLAN ID: {}. Must be 1-4094.", vid);
+    }
+    let request = TagVlanRequest {
+        vid,
+        tagged_ports: tagged.map(|s| s.to_string()),
+        untagged_ports: untagged.map(|s| s.to_string()),
+        delete,
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&request)?);
+        return Ok(());
+    }
+
+    if client.is_mock() {
+        println!(
+            " {} VLAN {}: tagged={:?} untagged={:?} delete={}",
+            "◌ MOCK".yellow(),
+            vid,
+            tagged,
+            untagged,
+            delete
+        );
+    }
+
+    let resp = client.set_tag_vlan(&request)?;
+    if resp.is_success() {
+        if delete {
+            println!("  {} VLAN {} deleted from tag database", "✓".green(), vid);
+        } else {
+            println!("  {} VLAN {} updated (tagged={:?}, untagged={:?})", "✓".green(), vid, tagged, untagged);
+        }
+    } else {
+        println!("  {} Failed to update VLAN {}", "✗".red(), vid);
+    }
+    Ok(())
+}
+
 fn cmd_vlan(client: &ApiClient, json: bool) -> Result<()> {
     let vlan = client.get_port_vlan()?;
     let pvids = client.get_all_port_pvids().ok();
@@ -1288,6 +1400,8 @@ fn cmd_all(client: &ApiClient, json: bool) -> Result<()> {
     cmd_mac(client, json)?;
     println!();
     cmd_vlan(client, json)?;
+    println!();
+    cmd_tag_vlan(client, json)?;
     println!();
     cmd_network(client, json)?;
     println!();

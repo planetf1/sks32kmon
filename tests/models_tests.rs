@@ -662,3 +662,71 @@ fn test_null_fields_fail() {
         "Expected deserialization to fail on null field"
     );
 }
+
+// ---------------------------------------------------------------------------
+// TagVlanResponse / TagVlanRequest serde
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_tag_vlan_response_deserialize_flatten() {
+    let json = r#"{
+        "VLAN_Num": 2,
+        "VLAN_1": { "VID": 1, "TaggedPorts": "", "UntaggedPorts": "1,2,3,4,5,6,7,8,9,10" },
+        "VLAN_20": { "VID": 20, "TaggedPorts": "2,7,8", "UntaggedPorts": "6" }
+    }"#;
+    let db: TagVlanResponse = serde_json::from_str(json).unwrap();
+    assert_eq!(db.vlan_num, 2);
+    assert_eq!(db.vlans.len(), 2);
+    let v20 = db.entry_for(20).expect("VLAN_20 present");
+    assert_eq!(v20.tagged_ports, "2,7,8");
+    assert_eq!(v20.untagged_ports, "6");
+    assert!(db.entry_for(99).is_none());
+}
+
+#[test]
+fn test_tag_vlan_response_unknown_top_level_keys_captured() {
+    // Unknown top-level keys land in the flattened map; VLAN_Num still parses
+    let json = r#"{"VLAN_Num": 1, "SomeOther": 5, "VLAN_1": {"VID": 1}}"#;
+    let db: TagVlanResponse = serde_json::from_str(json).unwrap();
+    assert_eq!(db.vlan_num, 1);
+    assert!(db.vlans.contains_key("VLAN_1"));
+}
+
+#[test]
+fn test_tag_vlan_request_serialize_skips_none_and_false() {
+    use sks3200::write_models::TagVlanRequest;
+    let req = TagVlanRequest {
+        vid: 20,
+        tagged_ports: Some("2,7,8".to_string()),
+        untagged_ports: None,
+        delete: false,
+    };
+    let v = serde_json::to_value(&req).unwrap();
+    assert_eq!(v["VID"], 20);
+    assert_eq!(v["TaggedPorts"], "2,7,8");
+    assert!(v.get("UntaggedPorts").is_none());
+    assert!(v.get("Delete").is_none(), "Delete must be skipped when false");
+}
+
+#[test]
+fn test_tag_vlan_request_serialize_delete() {
+    use sks3200::write_models::TagVlanRequest;
+    let req = TagVlanRequest {
+        vid: 20,
+        tagged_ports: None,
+        untagged_ports: None,
+        delete: true,
+    };
+    let v = serde_json::to_value(&req).unwrap();
+    assert_eq!(v["Delete"], true);
+    assert!(v.get("TaggedPorts").is_none());
+    assert!(v.get("UntaggedPorts").is_none());
+}
+
+#[test]
+fn test_tag_vlan_entry_default() {
+    let e = TagVlanEntry::default();
+    assert_eq!(e.vid, 0);
+    assert!(e.tagged_ports.is_empty());
+    assert!(e.untagged_ports.is_empty());
+}

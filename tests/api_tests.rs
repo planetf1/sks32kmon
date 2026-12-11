@@ -771,6 +771,71 @@ mod cli_tests {
             _ => panic!("Expected Show Mac command"),
         }
     }
+
+    #[test]
+    fn test_cli_args_show_tag_vlan() {
+        let args = Args::try_parse_from(["sks3200", "show", "tag-vlan"]).unwrap();
+        match args.command {
+            Command::Show(ShowCommand::TagVlan) => {}
+            _ => panic!("Expected Show TagVlan command"),
+        }
+    }
+
+    #[test]
+    fn test_cli_args_set_tag_vlan_full() {
+        let args = Args::try_parse_from([
+            "sks3200",
+            "set",
+            "tag-vlan",
+            "20",
+            "--tagged",
+            "2,7,8",
+            "--untagged",
+            "6",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Set(SetCommand::TagVlan {
+                vid,
+                tagged,
+                untagged,
+                delete,
+            }) => {
+                assert_eq!(vid, 20);
+                assert_eq!(tagged.as_deref(), Some("2,7,8"));
+                assert_eq!(untagged.as_deref(), Some("6"));
+                assert!(!delete);
+            }
+            _ => panic!("Expected Set TagVlan command"),
+        }
+    }
+
+    #[test]
+    fn test_cli_args_set_tag_vlan_delete() {
+        let args =
+            Args::try_parse_from(["sks3200", "set", "tag-vlan", "20", "--delete"]).unwrap();
+        match args.command {
+            Command::Set(SetCommand::TagVlan {
+                vid,
+                tagged,
+                untagged,
+                delete,
+            }) => {
+                assert_eq!(vid, 20);
+                assert!(tagged.is_none());
+                assert!(untagged.is_none());
+                assert!(delete);
+            }
+            _ => panic!("Expected Set TagVlan command"),
+        }
+    }
+
+    #[test]
+    fn test_cli_args_set_tag_vlan_rejects_bad_vid() {
+        // vid 0 and >4094 are accepted by clap (u32) but rejected at apply time;
+        // here we only assert parsing accepts a numeric vid positionally.
+        assert!(Args::try_parse_from(["sks3200", "set", "tag-vlan", "abc"]).is_err());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -801,5 +866,109 @@ mod theme_tests {
         assert_ne!(dark.border(true), light.border(true));
         assert_ne!(dark.table_header_bg(), light.table_header_bg());
         assert_ne!(dark.footer_bg(), light.footer_bg());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tagged VLAN database (mock only — never touches a real switch)
+// ---------------------------------------------------------------------------
+
+mod tag_vlan {
+    use sks3200::api::ApiClient;
+    use sks3200::write_models::TagVlanRequest;
+
+    fn mock() -> ApiClient {
+        ApiClient::connect_mock("mock.local", "admin", "admin").unwrap()
+    }
+
+    #[test]
+    fn test_tag_vlan_default_has_vlan1() {
+        let c = mock();
+        let db = c.get_tag_vlan().unwrap();
+        assert_eq!(db.vlan_num, 1);
+        let v1 = db.entry_for(1).expect("VLAN 1 must exist by default");
+        assert_eq!(v1.untagged_ports, "1,2,3,4,5,6,7,8,9,10");
+        assert!(v1.tagged_ports.is_empty());
+    }
+
+    #[test]
+    fn test_tag_vlan_create_then_read() {
+        let c = mock();
+        let req = TagVlanRequest {
+            vid: 20,
+            tagged_ports: Some("2,7,8".to_string()),
+            untagged_ports: Some("6".to_string()),
+            delete: false,
+        };
+        assert!(c.set_tag_vlan(&req).unwrap().is_success());
+        let db = c.get_tag_vlan().unwrap();
+        assert_eq!(db.vlan_num, 2);
+        let v20 = db.entry_for(20).expect("VLAN 20 created");
+        assert_eq!(v20.tagged_ports, "2,7,8");
+        assert_eq!(v20.untagged_ports, "6");
+    }
+
+    #[test]
+    fn test_tag_vlan_update_and_delete() {
+        let c = mock();
+        let req = TagVlanRequest {
+            vid: 20,
+            tagged_ports: Some("2,7,8".to_string()),
+            untagged_ports: None,
+            delete: false,
+        };
+        c.set_tag_vlan(&req).unwrap();
+        // update tagged list only
+        let req2 = TagVlanRequest {
+            vid: 20,
+            tagged_ports: Some("7,8".to_string()),
+            untagged_ports: None,
+            delete: false,
+        };
+        c.set_tag_vlan(&req2).unwrap();
+        let db = c.get_tag_vlan().unwrap();
+        assert_eq!(db.entry_for(20).unwrap().tagged_ports, "7,8");
+        // delete
+        let del = TagVlanRequest {
+            vid: 20,
+            tagged_ports: None,
+            untagged_ports: None,
+            delete: true,
+        };
+        c.set_tag_vlan(&del).unwrap();
+        let db = c.get_tag_vlan().unwrap();
+        assert!(db.entry_for(20).is_none());
+        assert_eq!(db.vlan_num, 1);
+    }
+
+    #[test]
+    fn test_tag_vlan_write_logged_in_mock() {
+        let c = mock();
+        let before = c.write_log().len();
+        let req = TagVlanRequest {
+            vid: 20,
+            tagged_ports: Some("2,7,8".to_string()),
+            untagged_ports: None,
+            delete: false,
+        };
+        c.set_tag_vlan(&req).unwrap();
+        let log = c.write_log();
+        assert!(log.len() > before);
+        assert!(log.iter().any(|e| e.operation == "set_tag_vlan"));
+    }
+
+    #[test]
+    fn test_tag_vlan_backup_contains_entry() {
+        let c = mock();
+        let req = TagVlanRequest {
+            vid: 20,
+            tagged_ports: Some("2,7,8".to_string()),
+            untagged_ports: Some("6".to_string()),
+            delete: false,
+        };
+        c.set_tag_vlan(&req).unwrap();
+        let backup = c.backup_config().unwrap();
+        assert!(backup.contains("VLAN_20"));
+        assert!(backup.contains("\"VID\": 20") || backup.contains("\"VID\":20"));
     }
 }

@@ -191,6 +191,12 @@ impl SwitchClient {
         self.get_json("all_port_pvid.json")
     }
 
+    /// Tagged VLAN database — `GET /tag_vlan.json`
+    /// **Confidence: speculative** (endpoint documented in DESIGN.md, response not captured)
+    pub fn get_tag_vlan(&self) -> Result<TagVlanResponse> {
+        self.get_json("tag_vlan.json")
+    }
+
     /// IGMP Config — `GET /igmp_config.json`
     pub fn get_igmp_config(&self) -> Result<IgmpConfig> {
         self.get_json("igmp_config.json")
@@ -239,6 +245,13 @@ impl SwitchClient {
     pub fn set_port_vlan(&self, request: &PortVlanRequest) -> Result<WriteResponse> {
         let body = serde_json::to_value(request)?;
         self.post_json("port_vlan.json", &body)
+    }
+
+    /// Tagged VLAN database — `POST /tag_vlan.json`
+    /// **Confidence: speculative** (not yet documented/captured; confirm against web UI)
+    pub fn set_tag_vlan(&self, request: &TagVlanRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("tag_vlan.json", &body)
     }
 
     /// Update IGMP snooping config — `POST /igmp_config.json`
@@ -373,6 +386,7 @@ impl SwitchClient {
             network_settings: self.get_network_settings()?,
             port_settings: self.get_port_settings()?,
             port_vlan: self.get_port_vlan()?,
+            tag_vlan: self.get_tag_vlan()?,
             igmp_config: self.get_igmp_config()?,
             storm_control: self.get_storm_control()?,
             port_mirror: self.get_port_mirror()?,

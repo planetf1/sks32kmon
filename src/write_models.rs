@@ -230,6 +230,27 @@ pub struct VlanPortEntry {
     pub frame_type: u32,
 }
 
+/// Body for `POST /tag_vlan.json` (create/update/delete one tagged-VLAN
+/// database entry).
+///
+/// **Confidence: speculative** — `POST /tag_vlan.json` is not yet documented
+/// in docs/API.md and field names are assumed; confirm against the web UI
+/// before using with `--live`.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct TagVlanRequest {
+    #[serde(rename = "VID")]
+    pub vid: u32,
+    /// Comma-separated port list to carry tagged, e.g. "2,7,8"
+    #[serde(rename = "TaggedPorts", skip_serializing_if = "Option::is_none")]
+    pub tagged_ports: Option<String>,
+    /// Comma-separated port list to carry untagged (access)
+    #[serde(rename = "UntaggedPorts", skip_serializing_if = "Option::is_none")]
+    pub untagged_ports: Option<String>,
+    /// When true, delete the VLAN entry instead of updating it
+    #[serde(rename = "Delete", skip_serializing_if = "std::ops::Not::not")]
+    pub delete: bool,
+}
+
 impl PortVlanRequest {
     /// Create a VLAN request for a single port.
     ///
@@ -498,6 +519,8 @@ pub struct SwitchConfigSnapshot {
     pub network_settings: crate::models::NetworkSettings,
     pub port_settings: crate::models::PortSettingsResponse,
     pub port_vlan: crate::models::PortVlanResponse,
+    #[serde(default)]
+    pub tag_vlan: crate::models::TagVlanResponse,
     pub igmp_config: crate::models::IgmpConfig,
     pub storm_control: crate::models::StormControlResponse,
     pub port_mirror: crate::models::PortMirrorResponse,

@@ -131,6 +131,13 @@ impl ApiClient {
         }
     }
 
+    pub fn get_tag_vlan(&self) -> Result<TagVlanResponse> {
+        match self {
+            ApiClient::Real(c) => c.get_tag_vlan(),
+            ApiClient::Mock(c) => c.get_tag_vlan(),
+        }
+    }
+
     pub fn get_igmp_config(&self) -> Result<IgmpConfig> {
         match self {
             ApiClient::Real(c) => c.get_igmp_config(),
@@ -192,6 +199,13 @@ impl ApiClient {
         match self {
             ApiClient::Real(c) => c.set_port_vlan(request),
             ApiClient::Mock(c) => c.set_port_vlan(request),
+        }
+    }
+
+    pub fn set_tag_vlan(&self, request: &TagVlanRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.set_tag_vlan(request),
+            ApiClient::Mock(c) => c.set_tag_vlan(request),
         }
     }
 

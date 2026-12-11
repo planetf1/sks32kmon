@@ -223,6 +223,28 @@ data: [{"Static_idx":1,"Static_mac_addr":"00:11:22:33:44:55","Static_vlan_id":1,
 
 Index 0 is unused (1-indexed ports), indices 1-10 correspond to ports 1-10.
 
+### 12b. Tagged VLAN Database
+
+**`GET /tag_vlan.json`** — implemented in CLI as `show tag-vlan`
+**`POST /tag_vlan.json`** — implemented as `set tag-vlan` (speculative write; confirm against web UI)
+
+Response shape (assumed, confirm with a live capture):
+
+```json
+{
+  "VLAN_Num": 1,
+  "VLAN_1": { "VID": 1, "TaggedPorts": "", "UntaggedPorts": "1,2,3,4,5,6,7,8,9,10" }
+}
+```
+
+Write body (`POST /tag_vlan.json`, speculative — confirm against web UI):
+
+```json
+{ "VID": 20, "TaggedPorts": "2,7,8", "UntaggedPorts": "6" }
+```
+
+Set `"Delete": true` to remove an entry. CLI: `set tag-vlan <vid> --tagged … --untagged … [--delete]`.
+
 ### 13. Storm Control
 
 **`GET /storm_ctrl_cfg.json`**

@@ -355,6 +355,54 @@ impl PortVlanResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Tagged VLAN database (tag_vlan.json)
+// ---------------------------------------------------------------------------
+
+/// One entry in the tagged-VLAN database.
+///
+/// NOTE: field names are assumed from the firmware's naming conventions
+/// (`port_vlan.json` style); confirm against a live `GET /tag_vlan.json`
+/// capture before relying on them against real hardware.
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct TagVlanEntry {
+    #[serde(rename = "VID", default)]
+    pub vid: u32,
+    /// Comma-separated port list carrying this VLAN tagged, e.g. "2,7,8"
+    #[serde(rename = "TaggedPorts", default)]
+    pub tagged_ports: String,
+    /// Comma-separated port list carrying this VLAN untagged (access)
+    #[serde(rename = "UntaggedPorts", default)]
+    pub untagged_ports: String,
+}
+
+/// Response of `GET /tag_vlan.json` — the tagged-VLAN database.
+///
+/// Top-level keys other than `VLAN_Num` (e.g. `VLAN_1`, `VLAN_20`) are kept as
+/// raw JSON values; `entries()`/`entry_for()` parse them into
+/// `TagVlanEntry` and skip anything that doesn't parse (so one unexpected
+/// top-level key can't break the whole response).
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct TagVlanResponse {
+    #[serde(rename = "VLAN_Num", default)]
+    pub vlan_num: u32,
+    #[serde(flatten)]
+    pub vlans: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl TagVlanResponse {
+    pub fn entries(&self) -> Vec<TagVlanEntry> {
+        self.vlans
+            .values()
+            .filter_map(|v| serde_json::from_value::<TagVlanEntry>(v.clone()).ok())
+            .collect()
+    }
+
+    pub fn entry_for(&self, vid: u32) -> Option<TagVlanEntry> {
+        self.entries().into_iter().find(|e| e.vid == vid)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // IGMP
 // ---------------------------------------------------------------------------
 

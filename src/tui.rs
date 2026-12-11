@@ -44,6 +44,7 @@ struct SwitchData {
     // Cached config data (lazy-fetched only when visiting Config pane)
     network_settings: Option<NetworkSettings>,
     port_vlan: Option<PortVlanResponse>,
+    tag_vlan: Option<TagVlanResponse>,
     stp_config: Option<StpConfig>,
     igmp_config: Option<IgmpConfig>,
     storm_control: Option<StormControlResponse>,
@@ -81,6 +82,7 @@ impl SwitchData {
             mac_churn: 0,
             network_settings: None,
             port_vlan: None,
+            tag_vlan: None,
             stp_config: None,
             igmp_config: None,
             storm_control: None,
@@ -293,6 +295,7 @@ impl SwitchData {
                         "Network"
                     );
                     fetch_cfg!(port_vlan, self.client.get_port_vlan(), "VLAN");
+                    fetch_cfg!(tag_vlan, self.client.get_tag_vlan(), "Tag VLAN");
                     fetch_cfg!(stp_config, self.client.get_stp_config(), "STP");
                     fetch_cfg!(igmp_config, self.client.get_igmp_config(), "IGMP");
                     fetch_cfg!(
@@ -1886,6 +1889,46 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         section_idx: s,
         field_idx: 4,
     });
+    s += 1;
+
+    // --- Tagged VLAN database (per VLAN entry) ---
+    // Sections 47+ are dynamic: one section per VLAN entry in tag_vlan.json.
+    // field_idx 1 = Tagged Ports, 2 = Untagged Ports. Section label carries the VID.
+    let tag_db = &current.tag_vlan;
+    if let Some(db) = tag_db {
+        for e in db.entries() {
+            fields.push(ConfigField {
+                label: format!("── VLAN {} ──", e.vid),
+                value: String::new(),
+                is_header: true,
+                section_idx: s,
+                field_idx: 0,
+            });
+            fields.push(ConfigField {
+                label: "  Tagged Ports".into(),
+                value: if e.tagged_ports.is_empty() {
+                    "-".to_string()
+                } else {
+                    e.tagged_ports.clone()
+                },
+                is_header: false,
+                section_idx: s,
+                field_idx: 1,
+            });
+            fields.push(ConfigField {
+                label: "  Untagged Ports".into(),
+                value: if e.untagged_ports.is_empty() {
+                    "-".to_string()
+                } else {
+                    e.untagged_ports.clone()
+                },
+                is_header: false,
+                section_idx: s,
+                field_idx: 2,
+            });
+            s += 1;
+        }
+    }
 
     fields
 }
@@ -2302,6 +2345,35 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             }
             _ => {}
         }
+    } else if s >= 47 {
+        // Tagged VLAN database entry. Section label is "── VLAN <vid> ──".
+        let vid: u32 = field
+            .label
+            .trim_start_matches("── VLAN ")
+            .trim_end_matches('─')
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        if vid == 0 || (field.field_idx != 1 && field.field_idx != 2) {
+            return Ok(());
+        }
+        let db = client.get_tag_vlan()?;
+        let cur = db.entry_for(vid).unwrap_or_default();
+        let req = TagVlanRequest {
+            vid,
+            tagged_ports: Some(if field.field_idx == 1 {
+                val.clone()
+            } else {
+                cur.tagged_ports.clone()
+            }),
+            untagged_ports: Some(if field.field_idx == 2 {
+                val.clone()
+            } else {
+                cur.untagged_ports.clone()
+            }),
+            delete: false,
+        };
+        client.set_tag_vlan(&req)?;
     }
     Ok(())
 }
@@ -2407,6 +2479,30 @@ mod tests {
             password: "password123".to_string(),
         };
         SwitchData::new(target, true).expect("mock SwitchData")
+    }
+
+    #[test]
+    fn config_pane_fetches_tag_vlan() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true); // active_pane == 2 (Config) force-fetches config data
+        let db = sd.tag_vlan.as_ref().expect("tag_vlan cached on Config pane");
+        assert!(db.entry_for(1).is_some());
+    }
+
+    #[test]
+    fn tag_vlan_write_roundtrip_via_client() {
+        let sd = mock_switch_data();
+        let req = TagVlanRequest {
+            vid: 20,
+            tagged_ports: Some("2,7,8".to_string()),
+            untagged_ports: Some("6".to_string()),
+            delete: false,
+        };
+        sd.client.set_tag_vlan(&req).unwrap();
+        let db = sd.client.get_tag_vlan().unwrap();
+        let e = db.entry_for(20).expect("VLAN 20 present after write");
+        assert_eq!(e.tagged_ports, "2,7,8");
+        assert_eq!(e.untagged_ports, "6");
     }
 
     #[test]

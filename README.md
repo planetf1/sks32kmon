@@ -51,7 +51,7 @@ All commands produce colour-coded, aligned tables with live data.
 ### `sks3200 show status`
 
 ```
-═══ main (192.168.100.7) ═══
+═══ desk (192.168.100.7) ═══
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  SKS3200-8E2X  SKS3200-8E2X
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -69,7 +69,7 @@ All commands produce colour-coded, aligned tables with live data.
 ### `sks3200 show ports`
 
 ```
-═══ main (192.168.100.7) ═══
+═══ desk (192.168.100.7) ═══
  PORT SETTINGS  Mode: PORT_MODE_8_PLUS_2  Active: 6/10
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Port    Status     Actual Speed         Config               Flow Ctrl    EEE
@@ -89,7 +89,7 @@ All commands produce colour-coded, aligned tables with live data.
 ### `sks3200 show statistics`
 
 ```
-═══ main (192.168.100.7) ═══
+═══ desk (192.168.100.7) ═══
  PORT STATISTICS
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Port    Status           Tx Good          Tx Bad           Rx Good          Rx Bad
@@ -111,7 +111,7 @@ Add `--watch` (with optional `-i, --interval <sec>`) for a live-updating view wi
 ### `sks3200 show mac`
 
 ```
-═══ main (192.168.100.7) ═══
+═══ desk (192.168.100.7) ═══
  DYNAMIC MAC TABLE  37 entries
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  #   MAC Address            VLAN   Port   Age
@@ -129,7 +129,7 @@ Add `--watch` (with optional `-i, --interval <sec>`) for a live-updating view wi
 ### `sks3200 show vlan`
 
 ```
-═══ main (192.168.100.7) ═══
+═══ desk (192.168.100.7) ═══
  PORT VLAN CONFIGURATION
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Port    PVID     Frame Type
@@ -146,10 +146,48 @@ Add `--watch` (with optional `-i, --interval <sec>`) for a live-updating view wi
  Port 10 1        All
 ```
 
+### `sks3200 show tag-vlan`
+
+Shows the tagged-VLAN database (`GET /tag_vlan.json`). Each entry lists
+which ports carry the VLAN tagged (trunk) vs untagged (access).
+
+```
+═══ desk (192.168.100.7) ═══
+ TAGGED VLAN DATABASE
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ VLAN     VID      Tagged Ports     Untagged Ports
+──────────────────────────────────────────────────
+ VLAN_1   1        -                1,2,3,4,5,6,7,8,9,10
+ VLAN_20  20       2,7,8            6
+
+ VLAN_Num: 2
+```
+
+### `sks3200 set tag-vlan`
+
+Create/update a tagged-VLAN database entry (`POST /tag_vlan.json`).
+
+```bash
+# VLAN 20 tagged on trunk ports 2,7,8; untagged (access) on port 6
+sks3200 -s desk set tag-vlan 20 --tagged 2,7,8 --untagged 6
+
+# Delete VLAN 20 from the database
+sks3200 -s desk set tag-vlan 20 --delete
+
+# Persist to startup config
+sks3200 -s desk save
+```
+
+> ⚠️ `tag_vlan.json` field names are assumed from firmware naming conventions
+> and not yet confirmed against a live capture — verify with
+> `curl http://<switch>/tag_vlan.json` or the web UI before using `--live`.
+> In the TUI, these appear as editable `── VLAN <vid> ──` sections at the
+> bottom of the Config pane (Enter to edit, `a` to apply, `s` to save).
+
 ### `sks3200 show stp`
 
 ```
-═══ main (192.168.100.7) ═══
+═══ desk (192.168.100.7) ═══
  SPANNING TREE  Mode: RSTP  (Disabled)
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Port    Status       Edge     Path
@@ -245,6 +283,7 @@ dashboard keeps its request load low:
 | `show static-mac` | Static MAC address table |
 | `show trunk` | Link aggregation / trunk status |
 | `show vlan` | VLAN configuration |
+| `show tag-vlan` | Tagged VLAN database (tag_vlan.json) |
 | `show stp` | Spanning Tree Protocol status |
 | `show loop` | Loop protection status |
 | `show igmp` | IGMP snooping configuration |
@@ -260,6 +299,7 @@ dashboard keeps its request load low:
 | `set port` | Configure port (status, speed, flow control) |
 | `set description` | Set device description |
 | `set vlan` | Configure VLAN per-port (PVID, frame type) |
+| `set tag-vlan` | Create/update/delete tagged VLAN database entry (tag_vlan.json) |
 | `set igmp` | Configure IGMP snooping |
 | `set network` | Update IPv4 network settings |
 | `set storm` | Configure storm control rates |
@@ -338,7 +378,7 @@ password = "changeme"
 Target specific switches with `-s`:
 
 ```bash
-sks3200 -s main status
+sks3200 -s desk status
 sks3200 -s secondary ports
 sks3200 -s 192.168.100.7 -- all   # ad-hoc (not in config)
 ```

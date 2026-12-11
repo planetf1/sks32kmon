@@ -38,6 +38,7 @@ struct MockState {
     // VLAN
     port_vlan: PortVlanResponse,
     port_pvids: PortPvidsResponse,
+    tag_vlan: TagVlanResponse,
 
     // MAC
     dynamic_mac_entries: Vec<MacEntry>,
@@ -116,6 +117,7 @@ impl MockSwitchClient {
             port_statistics: make_default_port_statistics(),
             port_vlan: make_default_port_vlan(),
             port_pvids: make_default_port_pvids(),
+            tag_vlan: make_default_tag_vlan(),
 
             dynamic_mac_entries: vec![
                 MacEntry {
@@ -276,6 +278,11 @@ impl MockSwitchClient {
         Ok(self.state.borrow().port_pvids.clone())
     }
 
+    pub fn get_tag_vlan(&self) -> Result<TagVlanResponse> {
+        self.check_session()?;
+        Ok(self.state.borrow().tag_vlan.clone())
+    }
+
     pub fn get_igmp_config(&self) -> Result<IgmpConfig> {
         self.check_session()?;
         Ok(self.state.borrow().igmp_config.clone())
@@ -406,6 +413,37 @@ impl MockSwitchClient {
         update_pvid_array(&mut state.port_pvids, &request.port_9);
         update_pvid_array(&mut state.port_pvids, &request.port_10);
 
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /tag_vlan.json`
+    pub fn set_tag_vlan(&self, request: &TagVlanRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write(
+            "set_tag_vlan",
+            &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
+        );
+        let mut state = self.state.borrow_mut();
+        let key = format!("VLAN_{}", request.vid);
+        if request.delete {
+            state.tag_vlan.vlans.remove(&key);
+        } else {
+            let mut entry = state
+                .tag_vlan
+                .entry_for(request.vid)
+                .unwrap_or_default();
+            entry.vid = request.vid;
+            if let Some(ref t) = request.tagged_ports {
+                entry.tagged_ports = t.clone();
+            }
+            if let Some(ref u) = request.untagged_ports {
+                entry.untagged_ports = u.clone();
+            }
+            state.tag_vlan.vlans.insert(key, serde_json::to_value(entry).unwrap());
+        }
+        state.tag_vlan.vlan_num = state.tag_vlan.vlans.len() as u32;
         Ok(WriteResponse {
             result: Some("success".to_string()),
         })
@@ -710,6 +748,7 @@ impl MockSwitchClient {
             network_settings: state.network_settings.clone(),
             port_settings: state.port_settings.clone(),
             port_vlan: state.port_vlan.clone(),
+            tag_vlan: state.tag_vlan.clone(),
             igmp_config: state.igmp_config.clone(),
             storm_control: state.storm_control.clone(),
             port_mirror: state.port_mirror.clone(),
@@ -732,6 +771,7 @@ impl MockSwitchClient {
         state.network_settings = snapshot.network_settings;
         state.port_settings = snapshot.port_settings;
         state.port_vlan = snapshot.port_vlan;
+        state.tag_vlan = snapshot.tag_vlan;
         state.igmp_config = snapshot.igmp_config;
         state.storm_control = snapshot.storm_control;
         state.port_mirror = snapshot.port_mirror;
@@ -864,6 +904,20 @@ fn make_default_port_pvids() -> PortPvidsResponse {
     PortPvidsResponse {
         port_pvids: vec![0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
     }
+}
+
+fn make_default_tag_vlan() -> TagVlanResponse {
+    let mut vlans = std::collections::BTreeMap::new();
+    vlans.insert(
+        "VLAN_1".to_string(),
+        serde_json::to_value(TagVlanEntry {
+            vid: 1,
+            tagged_ports: String::new(),
+            untagged_ports: "1,2,3,4,5,6,7,8,9,10".to_string(),
+        })
+        .unwrap(),
+    );
+    TagVlanResponse { vlan_num: 1, vlans }
 }
 
 fn mirror_disabled(id: u32) -> PortMirrorEntry {
