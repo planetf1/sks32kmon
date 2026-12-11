@@ -2028,11 +2028,6 @@ fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
     })
 }
 
-/// Apply collapse + filter to the flat field list.
-///
-/// - Collapsed sections show only their header.
-/// - The filter matches label or value (case-insensitive); headers stay
-///   visible when any of their fields match, or when the filter is empty.
 // Port attribute order for the merged Ports table. Each cell keeps the
 // original (section_idx, field_idx) of the per-port sections so
 // apply_config_field works unchanged.
@@ -2044,6 +2039,11 @@ const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
     ("Frame", 2, 2),  // field 2
 ];
 
+/// Apply collapse + filter to the flat field list.
+///
+/// - Collapsed sections show only their header.
+/// - The filter matches label or value (case-insensitive); headers stay
+///   visible when any of their fields match, or when the filter is empty.
 fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
     let all = config_fields(app);
     let f = app.filter.trim().to_lowercase();
@@ -2197,13 +2197,15 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     lines.push(Line::from(""));
 
     let mut i = visible_start;
-    while i < fields.len() && (i - visible_start) < max_visible {
+    let mut rendered = 0usize; // visual lines emitted (table rows count as 1)
+    while i < fields.len() && rendered < max_visible {
         let field = &fields[i];
         // Port-table cells are recognized by section membership (2..=21), not by
         // whether the section header is currently in the visible window — otherwise
-        // scrolling past the header degrades the table into a flat list.
+        // scrolling past the header degrades the table into a flat list. When a
+        // filter is active, skip the table and render matching cells as plain rows.
         let is_port_cell = !field.is_header && (2..=21).contains(&field.section_idx);
-        if is_port_cell && !app.collapsed.contains(&2) {
+        if is_port_cell && !app.collapsed.contains(&2) && app.filter.trim().is_empty() {
             // Render the whole contiguous run of port cells as a table, starting
             // with a small header so the table is identifiable when scrolled.
             lines.push(Line::from(vec![
@@ -2228,7 +2230,6 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 cells.push((j, &fields[j]));
                 j += 1;
             }
-            let mut rows_rendered = 0usize;
             for (row, chunk) in cells.chunks(PORT_TABLE_COLS.len()).enumerate() {
                 let port_label = format!("P{}", row + 1);
                 let mut spans = vec![Span::styled(
@@ -2253,11 +2254,12 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     spans.push(Span::styled(format!("{:<8}", val), style));
                 }
                 lines.push(Line::from(spans));
-                rows_rendered += 1;
-                if rows_rendered >= max_visible {
+                rendered += 1;
+                if rendered >= max_visible {
                     break;
                 }
             }
+            rendered += 1; // the column-header line
             i = j;
             continue;
         }
@@ -2274,6 +2276,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     .fg(app.theme.warn())
                     .add_modifier(Modifier::BOLD),
             )));
+            rendered += 1;
             i += 1;
             continue; // cells are rendered by the is_port_cell branch above
         }
@@ -2303,6 +2306,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     .fg(app.theme.warn())
                     .add_modifier(Modifier::BOLD),
             )]));
+            rendered += 1;
         } else {
             let val_display = if i == app.config_cursor && app.editing {
                 app.edit_buffer.to_string()
@@ -2315,6 +2319,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Span::raw(val_display),
             ]));
         }
+        rendered += 1;
         i += 1;
     }
 
@@ -2930,6 +2935,28 @@ mod tests {
     }
 
     #[test]
+    fn ports_render_as_plain_rows_when_filtered() {
+        use ratatui::backend::TestBackend;
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.filter = "p3".to_string();
+        let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
+            .collect();
+        assert!(text.contains("P3"), "filtered port cells show as rows");
+        // table column header row would render as "Port │ Status │ ..." on one line;
+        // with a filter active, cells render as plain "P3 Status" rows instead
+        assert!(
+            text.contains("P3 Status") || text.contains("P3  Status"),
+            "plain row labels"
+        );
+    }
+
+    #[test]
     fn ports_table_stays_a_table_when_scrolled() {
         use ratatui::backend::TestBackend;
         let mut sd = mock_switch_data();
@@ -2950,8 +2977,15 @@ mod tests {
         let text: String = (0..buf.area.height)
             .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
             .collect();
-        assert!(text.contains("PVID"), "column header must render even when scrolled: {}", text);
-        assert!(text.contains("P5") || text.contains("P6") || text.contains("P7"), "port rows visible");
+        assert!(
+            text.contains("PVID"),
+            "column header must render even when scrolled: {}",
+            text
+        );
+        assert!(
+            text.contains("P5") || text.contains("P6") || text.contains("P7"),
+            "port rows visible"
+        );
     }
 
     #[test]
