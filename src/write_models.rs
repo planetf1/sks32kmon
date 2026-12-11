@@ -457,25 +457,61 @@ pub struct TrunkConfigRequest {
     pub port_10: Option<TrunkPortEntry>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct TrunkPortEntry {
-    /// NOTE: Serde renames are hardcoded to `_1` suffix. When this struct is
-    /// used in `TrunkConfigRequest.port_2` through `port_10`, the field names
-    /// in the JSON output are still `portTypeId_1`, `Port_1_grpInd`, etc.
-    /// The real switch may misparse this for ports 2-10.
-    /// FIXME: Needs real-hardware testing to determine correct wire format.
-    #[serde(rename = "portTypeId_1")]
+    /// Which port this entry is for (1-10). Not part of the wire format; used
+    /// to generate the correct `portTypeId_<n>` / `Port_<n>_grpInd` keys
+    /// during serialization.
+    #[serde(skip)]
+    pub port_id: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port_type: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port_priority: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lacp_timeout: Option<u32>,
-    #[serde(rename = "Port_1_grpInd")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_index: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<u32>,
+}
+
+impl Default for TrunkPortEntry {
+    fn default() -> Self {
+        Self {
+            port_id: 1,
+            port_type: None,
+            port_priority: None,
+            lacp_timeout: None,
+            group_index: None,
+            state: None,
+        }
+    }
+}
+
+/// Serialize with per-port key names (`portTypeId_<n>`, `Port_<n>_grpInd`)
+/// so entries for ports 2-10 are not misparsed as port 1 by the switch.
+impl Serialize for TrunkPortEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(v) = self.port_type {
+            map.serialize_entry(&format!("portTypeId_{}", self.port_id), &v)?;
+        }
+        if let Some(v) = self.port_priority {
+            map.serialize_entry("port_priority", &v)?;
+        }
+        if let Some(v) = self.lacp_timeout {
+            map.serialize_entry("lacp_timeout", &v)?;
+        }
+        if let Some(v) = self.group_index {
+            map.serialize_entry(&format!("Port_{}_grpInd", self.port_id), &v)?;
+        }
+        if let Some(v) = self.state {
+            map.serialize_entry("state", &v)?;
+        }
+        map.end()
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -733,3 +733,37 @@ fn test_tag_vlan_entry_default() {
     assert!(e.tagged_ports.is_empty());
     assert!(e.untagged_ports.is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// TrunkPortEntry per-port key names (0.1.11 fix)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_trunk_entry_serializes_port_specific_keys() {
+    use sks3200::write_models::TrunkPortEntry;
+    let e = TrunkPortEntry {
+        port_id: 7,
+        port_type: Some(1),
+        group_index: Some(2),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&e).unwrap();
+    assert_eq!(v["portTypeId_7"], 1);
+    assert_eq!(v["Port_7_grpInd"], 2);
+    assert!(v.get("portTypeId_1").is_none());
+    assert!(v.get("Port_1_grpInd").is_none());
+    assert!(v.get("port_id").is_none(), "port_id must not leak to wire");
+}
+
+#[test]
+fn test_network_request_auto_dns_independent() {
+    use sks3200::write_models::NetworkSettingsRequest;
+    let r = NetworkSettingsRequest {
+        dhcp_enabled: Some("1".to_string()),
+        auto_dns_enabled: Some("0".to_string()),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["dhcpEnabled"], "1");
+    assert_eq!(v["autoDnsEnabled"], "0");
+}

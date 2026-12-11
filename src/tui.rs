@@ -1820,6 +1820,32 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             section_idx: s,
             field_idx: 1,
         });
+        let src = |key: &str| -> String {
+            m.ports()
+                .iter()
+                .filter(|p| p.ingress_status == "Enabled" || p.egress_status == "Enabled")
+                .filter(|p| {
+                    (key == "in" && p.ingress_status == "Enabled")
+                        || (key == "out" && p.egress_status == "Enabled")
+                })
+                .map(|p| p.port_id.clone())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        fields.push(ConfigField {
+            label: "  Src Ingress".into(),
+            value: src("in"),
+            is_header: false,
+            section_idx: s,
+            field_idx: 2,
+        });
+        fields.push(ConfigField {
+            label: "  Src Egress".into(),
+            value: src("out"),
+            is_header: false,
+            section_idx: s,
+            field_idx: 3,
+        });
     }
     s += 1;
 
@@ -2473,27 +2499,64 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         };
         client.set_storm_control(&req)?;
     } else if s == 34 {
-        // Mirror
-        // NOTE: Only monitor_port_id is editable. Source port ingress/egress
-        // configuration is not exposed in the TUI. Setting the monitor port
-        // sends a PortMirrorRequest with all source ports as None, which may
-        // clear existing source port mirror config on real hardware.
-        // FIXME: Expose source_ingress/source_egress fields, or preserve
-        // existing entries by fetching and merging.
-        let v: u32 = val.parse().unwrap_or(0);
+        // Mirror — preserve existing source config; only the edited field changes
+        let current = client.get_port_mirror()?;
+        let parse_ports = |s: &str| -> Vec<u32> {
+            s.split([',', ' ', ';'])
+                .filter_map(|x| x.trim().parse::<u32>().ok())
+                .filter(|&p| (1..=10).contains(&p))
+                .collect()
+        };
+        let (monitor, ing, egr) = match field.field_idx {
+            1 => (val.parse::<u32>().ok(), None, None),
+            2 => (None, Some(parse_ports(&val)), None),
+            3 => (None, None, Some(parse_ports(&val))),
+            _ => (None, None, None),
+        };
+        let cur_ing: Vec<u32> = current
+            .ports()
+            .iter()
+            .filter(|p| p.ingress_status == "Enabled")
+            .filter_map(|p| p.port_id.parse().ok())
+            .collect();
+        let cur_egr: Vec<u32> = current
+            .ports()
+            .iter()
+            .filter(|p| p.egress_status == "Enabled")
+            .filter_map(|p| p.port_id.parse().ok())
+            .collect();
+        let ing = ing.unwrap_or(cur_ing);
+        let egr = egr.unwrap_or(cur_egr);
+        let mk_entry = |port: u32| PortMirrorEntry {
+            port_id: port.to_string(),
+            ingress_status: if ing.contains(&port) {
+                "Enabled"
+            } else {
+                "Disabled"
+            }
+            .to_string(),
+            egress_status: if egr.contains(&port) {
+                "Enabled"
+            } else {
+                "Disabled"
+            }
+            .to_string(),
+        };
         let req = PortMirrorRequest {
             port_num: "10".to_string(),
-            monitoring_port_id: v.to_string(),
-            port_1: None,
-            port_2: None,
-            port_3: None,
-            port_4: None,
-            port_5: None,
-            port_6: None,
-            port_7: None,
-            port_8: None,
-            port_9: None,
-            port_10: None,
+            monitoring_port_id: monitor
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| current.monitoring_port_id.clone()),
+            port_1: Some(mk_entry(1)),
+            port_2: Some(mk_entry(2)),
+            port_3: Some(mk_entry(3)),
+            port_4: Some(mk_entry(4)),
+            port_5: Some(mk_entry(5)),
+            port_6: Some(mk_entry(6)),
+            port_7: Some(mk_entry(7)),
+            port_8: Some(mk_entry(8)),
+            port_9: Some(mk_entry(9)),
+            port_10: Some(mk_entry(10)),
         };
         client.set_port_mirror(&req)?;
     } else if (35..=44).contains(&s) {
@@ -2509,6 +2572,7 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         };
         let group: u32 = val.parse().unwrap_or(0);
         let entry = TrunkPortEntry {
+            port_id,
             port_type: if field.field_idx == 1 {
                 Some(trunk_type)
             } else {

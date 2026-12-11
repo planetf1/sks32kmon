@@ -245,6 +245,10 @@ pub enum SetCommand {
         /// Enable DHCP: on or off
         #[arg(long, value_parser = ["on", "off"])]
         dhcp: Option<String>,
+        /// Auto DNS (from DHCP): on or off. Independent of --dhcp since 0.1.11;
+        /// if omitted, follows --dhcp for backwards compatibility
+        #[arg(long, value_parser = ["on", "off"])]
+        auto_dns: Option<String>,
     },
     /// Configure storm control per port
     Storm {
@@ -505,6 +509,7 @@ fn run_command_on(
                 gateway,
                 dns,
                 dhcp,
+                auto_dns,
             } => cmd_network_set(
                 client,
                 json,
@@ -513,6 +518,7 @@ fn run_command_on(
                 gateway.as_deref(),
                 dns.as_deref(),
                 dhcp.as_deref(),
+                auto_dns.as_deref(),
             ),
             SetCommand::Storm {
                 port,
@@ -1428,6 +1434,14 @@ fn cmd_all(client: &ApiClient, json: bool) -> Result<()> {
     cmd_loop(client, json)?;
     println!();
     cmd_stp(client, json)?;
+    println!();
+    cmd_trunk(client, json)?;
+    println!();
+    cmd_igmp(client, json)?;
+    println!();
+    cmd_storm(client, json)?;
+    println!();
+    cmd_mirror(client, json)?;
     Ok(())
 }
 
@@ -1625,6 +1639,7 @@ fn cmd_igmp_set(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_network_set(
     client: &ApiClient,
     json: bool,
@@ -1633,26 +1648,23 @@ fn cmd_network_set(
     gateway: Option<&str>,
     dns: Option<&str>,
     dhcp: Option<&str>,
+    auto_dns: Option<&str>,
 ) -> Result<()> {
+    let onoff = |s: &str| {
+        if s == "on" {
+            "1".to_string()
+        } else {
+            "0".to_string()
+        }
+    };
     let request = NetworkSettingsRequest {
         ip_address: ip.map(|s| s.to_string()),
         netmask: mask.map(|s| s.to_string()),
         gateway: gateway.map(|s| s.to_string()),
         dns_server: dns.map(|s| s.to_string()),
-        dhcp_enabled: dhcp.map(|s| {
-            if s == "on" {
-                "1".to_string()
-            } else {
-                "0".to_string()
-            }
-        }),
-        auto_dns_enabled: dhcp.map(|s| {
-            if s == "on" {
-                "1".to_string()
-            } else {
-                "0".to_string()
-            }
-        }),
+        dhcp_enabled: dhcp.map(onoff),
+        // --auto-dns wins; otherwise follow --dhcp (backwards compatible)
+        auto_dns_enabled: auto_dns.map(onoff).or_else(|| dhcp.map(onoff)),
     };
 
     if json {
@@ -2118,6 +2130,7 @@ fn cmd_trunk_set(
     let state = mapped_type.map(|t| if t == 2 { 0u32 } else { 1u32 });
 
     let entry = TrunkPortEntry {
+        port_id: port,
         port_type: mapped_type,
         port_priority: None,
         lacp_timeout: None,

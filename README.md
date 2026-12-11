@@ -439,12 +439,14 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 
 | Issue | Impact | Mitigation |
 |---|---|---|
-| **Trunk config uses hardcoded `_1` suffix** (`write_models.rs:460-469`) | Setting trunk on ports 2–10 may misconfigure port 1 on real hardware. Serde renames are fixed to `portTypeId_1` / `Port_1_grpInd`. | Use the CLI `set trunk` command, not the TUI, for trunk config. Fix requires real hardware testing. |
-| **`set network --dhcp on` couples DHCP and auto-DNS** | Both `dhcpEnabled` and `autoDnsEnabled` are set from the single `--dhcp` flag. Cannot configure DHCP for IP with manual DNS (or vice versa). | Use the switch web UI for split DHCP/DNS config, or a future `--auto-dns` flag. |
-| **TUI Mirror editor only sets monitor port** | Source port mirror configuration (ingress/egress per-port) is not exposed in the TUI. Setting the TUI mirror field clears all source port config on real hardware. | Use `sks3200 set mirror --source-ingress "1,3"` for full mirror config. |
 | **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
-| **TUI Loop Protection defaults not fetched from switch** | ~~Fixed in 0.1.10~~ — the TUI now reads `GET /port_lock_cfg.json`. | — |
-| **`cmd_all` is incomplete** | The `show all` command omits trunk, IGMP, storm, and mirror sections. | Use individual `show` commands for complete output. |
+
+Fixed in 0.1.10/0.1.11 (no longer listed above): TUI loop-protection now reads
+real values; `show all` includes trunk/IGMP/storm/mirror; `set network` has an
+independent `--auto-dns` flag; TUI mirror editor exposes source ingress/egress
+and preserves existing config; trunk writes use per-port JSON keys
+(`portTypeId_<n>` / `Port_<n>_grpInd`) instead of a hardcoded `_1` suffix —
+verify once against real hardware before `--live`.
 
 ## Architecture
 

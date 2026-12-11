@@ -469,6 +469,23 @@ pub struct PortMirrorResponse {
     pub port_10: PortMirrorEntry,
 }
 
+impl PortMirrorResponse {
+    pub fn ports(&self) -> Vec<&PortMirrorEntry> {
+        vec![
+            &self.port_1,
+            &self.port_2,
+            &self.port_3,
+            &self.port_4,
+            &self.port_5,
+            &self.port_6,
+            &self.port_7,
+            &self.port_8,
+            &self.port_9,
+            &self.port_10,
+        ]
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Storm Control
 // ---------------------------------------------------------------------------
