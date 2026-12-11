@@ -10,10 +10,10 @@ install-path = "CARGO_HOME"
 publish-jobs = ["homebrew"]
 pr-run-mode = "plan"
 cargo-dist-version = "0.32.0"
+install-updater = false
+allow-dirty = ["ci"]
 
 # GitHub retired the macos-14 arm64 runner images (2026-11); build there on
 # a supported runner instead.
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-latest"
-install-updater = false
-allow-dirty = ["ci"]
