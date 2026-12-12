@@ -565,8 +565,9 @@ struct TuiApp {
     config_scroll: usize, // scroll offset in config pane
     editing: bool,
     edit_buffer: String,
-    // Config pane UX: collapsible sections + text filter
+    // Config pane UX: collapsible sections + text filter + per-port expansion
     collapsed: std::collections::HashSet<usize>, // collapsed section_idx values
+    expanded_ports: std::collections::HashSet<u32>, // ports with settings expanded
     filter: String,
     filter_mode: bool,
 }
@@ -639,9 +640,8 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
         config_scroll: 0,
         editing: false,
         edit_buffer: String::new(),
-        // Storm (24-33) and Trunk (35-44) per-port sections start collapsed;
-        // ports table (section 2) starts expanded.
-        collapsed: (24..=33).chain(35..=44).collect(),
+        collapsed: std::collections::HashSet::new(),
+        expanded_ports: std::collections::HashSet::new(),
         filter: String::new(),
         filter_mode: false,
     };
@@ -734,7 +734,7 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                             app.config_scroll = 0;
                             app.refresh_current();
                         }
-                        KeyCode::Right => {
+                        KeyCode::Right if app.active_pane != 2 => {
                             if app.switches.len() > 1 {
                                 app.current_switch = (app.current_switch + 1) % app.switches.len();
                             }
@@ -744,7 +744,7 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                             app.config_scroll = 0;
                             app.refresh_current();
                         }
-                        KeyCode::Left => {
+                        KeyCode::Left if app.active_pane != 2 => {
                             app.current_switch = if app.current_switch == 0 {
                                 app.switches.len() - 1
                             } else {
@@ -756,18 +756,81 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                             app.config_scroll = 0;
                             app.refresh_current();
                         }
-                        // Config pane navigation
+                        // Config pane navigation. Inside the ports table, Up/Down
+                        // move by port row (same column), Left/Right move by column.
                         KeyCode::Up if app.active_pane == 2 && app.config_cursor > 0 => {
-                            app.config_cursor -= 1;
+                            let cur = config_field_at(&app, app.config_cursor);
+                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
+                                if let Some(t) = port_row_nav(&app, app.config_cursor, -1) {
+                                    app.config_cursor = t;
+                                }
+                            } else {
+                                app.config_cursor -= 1;
+                            }
                             if app.config_cursor < app.config_scroll {
                                 app.config_scroll = app.config_cursor;
                             }
                         }
                         KeyCode::Down if app.active_pane == 2 => {
-                            app.config_cursor += 1;
+                            let cur = config_field_at(&app, app.config_cursor);
+                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
+                                if let Some(t) = port_row_nav(&app, app.config_cursor, 1) {
+                                    app.config_cursor = t;
+                                }
+                            } else {
+                                app.config_cursor += 1;
+                            }
                             let field_count = config_field_count(&app);
                             if app.config_cursor >= field_count {
                                 app.config_cursor = field_count.saturating_sub(1);
+                            }
+                        }
+                        // In the Config pane, Left/Right move across port-table
+                        // columns; outside the table they switch switches (as before).
+                        KeyCode::Right if app.active_pane == 2 => {
+                            let cur = config_field_at(&app, app.config_cursor);
+                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
+                                if let Some(p) = port_of_label(&cur.label) {
+                                    if app.expanded_ports.contains(&p) {
+                                        // already expanded: move one column right
+                                        if let Some(t) = port_col_nav(&app, app.config_cursor, 1) {
+                                            app.config_cursor = t;
+                                        }
+                                    } else {
+                                        app.expanded_ports.insert(p);
+                                    }
+                                }
+                            } else if app.switches.len() > 1 {
+                                app.current_switch = (app.current_switch + 1) % app.switches.len();
+                                app.config_cursor = 0;
+                                app.config_scroll = 0;
+                                app.refresh_current();
+                            }
+                        }
+                        KeyCode::Left if app.active_pane == 2 => {
+                            let cur = config_field_at(&app, app.config_cursor);
+                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
+                                if let Some(p) = port_of_label(&cur.label) {
+                                    if app.expanded_ports.contains(&p) {
+                                        // collapse on Left at column 0, else move left
+                                        if port_col_of(&app, app.config_cursor) == 0 {
+                                            app.expanded_ports.remove(&p);
+                                        } else if let Some(t) =
+                                            port_col_nav(&app, app.config_cursor, -1)
+                                        {
+                                            app.config_cursor = t;
+                                        }
+                                    }
+                                }
+                            } else if app.switches.len() > 1 {
+                                app.current_switch = if app.current_switch == 0 {
+                                    app.switches.len() - 1
+                                } else {
+                                    app.current_switch - 1
+                                };
+                                app.config_cursor = 0;
+                                app.config_scroll = 0;
+                                app.refresh_current();
                             }
                         }
                         // Port pane navigation
@@ -804,6 +867,17 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                     app.collapsed.remove(&field.section_idx);
                                 } else {
                                     app.collapsed.insert(field.section_idx);
+                                }
+                            } else if (2..=21).contains(&field.section_idx) {
+                                // Port cell: Enter expands the port if collapsed,
+                                // otherwise edits the cell
+                                if let Some(p) = port_of_label(&field.label) {
+                                    if app.expanded_ports.contains(&p) {
+                                        app.editing = true;
+                                        app.edit_buffer = field.value.clone();
+                                    } else {
+                                        app.expanded_ports.insert(p);
+                                    }
                                 }
                             } else {
                                 app.editing = true;
@@ -2017,6 +2091,82 @@ fn config_field_count(app: &TuiApp) -> usize {
     visible_config_fields(app).len()
 }
 
+/// Parse the port number from a relabelled cell like "P3 Status".
+fn port_of_label(label: &str) -> Option<u32> {
+    label
+        .strip_prefix('P')
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+}
+
+/// Index of the port cell at `idx` within visible fields, plus its column.
+fn port_pos(app: &TuiApp, idx: usize) -> Option<(usize, usize)> {
+    let fields = visible_config_fields(app);
+    let mut port = 0usize;
+    let mut col = 0usize;
+    for (i, f) in fields.iter().enumerate() {
+        if !f.is_header && (2..=21).contains(&f.section_idx) {
+            if i == idx {
+                return Some((port, col));
+            }
+            col += 1;
+            if col == PORT_TABLE_COLS.len() {
+                col = 0;
+                port += 1;
+            }
+        }
+    }
+    None
+}
+
+fn port_col_of(app: &TuiApp, idx: usize) -> usize {
+    port_pos(app, idx).map(|(_, c)| c).unwrap_or(0)
+}
+
+/// Move to the same column of the previous/next port row.
+fn port_row_nav(app: &TuiApp, idx: usize, delta: isize) -> Option<usize> {
+    let (port, _col) = port_pos(app, idx)?;
+    let target_port = (port as isize + delta).max(0) as usize;
+    let fields = visible_config_fields(app);
+    let mut port = 0usize;
+    let mut col = 0usize;
+    for (i, f) in fields.iter().enumerate() {
+        if !f.is_header && (2..=21).contains(&f.section_idx) {
+            if port == target_port && col == col.min(PORT_TABLE_COLS.len() - 1) {
+                return Some(i);
+            }
+            col += 1;
+            if col == PORT_TABLE_COLS.len() {
+                col = 0;
+                port += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Move one column left/right within the current port row.
+fn port_col_nav(app: &TuiApp, idx: usize, delta: isize) -> Option<usize> {
+    let (cur_port, col) = port_pos(app, idx)?;
+    let target_col = (col as isize + delta).clamp(0, PORT_TABLE_COLS.len() as isize - 1) as usize;
+    let fields = visible_config_fields(app);
+    let mut port = 0usize;
+    let mut col = 0usize;
+    for (i, f) in fields.iter().enumerate() {
+        if !f.is_header && (2..=21).contains(&f.section_idx) {
+            if port == cur_port && col == target_col {
+                return Some(i);
+            }
+            col += 1;
+            if col == PORT_TABLE_COLS.len() {
+                col = 0;
+                port += 1;
+            }
+        }
+    }
+    None
+}
+
 fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
     let fields = visible_config_fields(app);
     fields.into_iter().nth(idx).unwrap_or(ConfigField {
@@ -2109,9 +2259,41 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                             out.push(c);
                         }
                     }
+                    // Expanded port: append its storm + trunk settings as sub-fields
+                    if app.expanded_ports.contains(&(port as u32)) {
+                        const SUB: [(&str, usize, usize); 6] = [
+                            ("Storm Bcast", 24, 1),
+                            ("Storm Mcast", 24, 2),
+                            ("Storm Ucast", 24, 3),
+                            ("Storm Unmcast", 24, 4),
+                            ("Trunk Type", 35, 1),
+                            ("Trunk Group", 35, 2),
+                        ];
+                        for (attr, base, fidx) in SUB {
+                            let sidx = base + port - 1;
+                            if let Some(cell) = all.iter().find(|x| {
+                                !x.is_header && x.section_idx == sidx && x.field_idx == fidx
+                            }) {
+                                let mut c = (*cell).clone();
+                                c.label = format!("P{} {}", port, attr);
+                                if !f.is_empty()
+                                    && !c.label.to_lowercase().contains(&f)
+                                    && !c.value.to_lowercase().contains(&f)
+                                {
+                                    continue;
+                                }
+                                out.push(c);
+                            }
+                        }
+                    }
                 }
             }
             // skip original per-port section fields/headers
+            continue;
+        }
+        // Storm (24-33) and Trunk (35-44) standalone sections are folded into
+        // the per-port expansion above — skip them here.
+        if (24..=33).contains(&field.section_idx) || (35..=44).contains(&field.section_idx) {
             continue;
         }
         if field.is_header {
@@ -2155,7 +2337,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let keys = if app.filter_mode {
         "FILTER: type to filter, Enter/Esc=done  |  ↑↓=navigate  Enter=edit/expand  a=apply  s=save  Tab=pane  ←→=switch  q=quit"
     } else {
-        "Keys: ↑↓=navigate  Enter=edit/expand  /=filter  a=apply  s=save  Tab=next pane  ←→=switch  t=theme  q=quit"
+        "Keys: ↑↓=row  ←→=column/expand (ports)  Enter=expand/edit  /=filter  a=apply  s=save  Tab=next pane  t=theme  q=quit"
     };
     lines.push(Line::from(vec![Span::styled(
         keys,
@@ -2221,28 +2403,65 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Span::raw(" │ "),
                 Span::styled("Frame", Style::default().fg(app.theme.dim())),
             ]));
-            let mut cells: Vec<(usize, &ConfigField)> = Vec::new();
+            // Collect the whole ports block: port cells (sections 2-21) and,
+            // interleaved, expanded sub-fields (storm/trunk, sections 24-44),
+            // up to the next header.
+            let mut block: Vec<(usize, &ConfigField)> = Vec::new();
             let mut j = i;
             while j < fields.len()
                 && !fields[j].is_header
-                && (2..=21).contains(&fields[j].section_idx)
+                && (2..=44).contains(&fields[j].section_idx)
             {
-                cells.push((j, &fields[j]));
+                block.push((j, &fields[j]));
                 j += 1;
             }
-            for (row, chunk) in cells.chunks(PORT_TABLE_COLS.len()).enumerate() {
-                let port_label = format!("P{}", row + 1);
-                let mut spans = vec![Span::styled(
-                    format!("  {:<5}", port_label),
-                    Style::default().fg(app.theme.fg()),
-                )];
-                for &(idx, cell) in chunk.iter() {
-                    spans.push(Span::raw(" │ "));
-                    let is_cursor = idx == app.config_cursor && !app.editing;
-                    let val = if idx == app.config_cursor && app.editing {
+            let mut port_row = 0u32;
+            let mut k = 0usize;
+            while k < block.len() && rendered < max_visible {
+                let (idx0, f0) = block[k];
+                if (2..=21).contains(&f0.section_idx) {
+                    // A port row: this cell plus the next 4 port cells
+                    port_row += 1;
+                    let expanded = app.expanded_ports.contains(&port_row);
+                    let marker = if expanded { "▼" } else { "▶" };
+                    let port_label = format!("P{}{}", port_row, marker);
+                    let mut spans = vec![Span::styled(
+                        format!("  {:<6}", port_label),
+                        Style::default().fg(app.theme.fg()),
+                    )];
+                    for c in 0..PORT_TABLE_COLS.len() {
+                        if let Some(&(idx, cell)) = block.get(k + c) {
+                            if !(2..=21).contains(&cell.section_idx) {
+                                break;
+                            }
+                            spans.push(Span::raw("│ "));
+                            let is_cursor = idx == app.config_cursor && !app.editing;
+                            let val = if idx == app.config_cursor && app.editing {
+                                app.edit_buffer.clone()
+                            } else {
+                                cell.value.clone()
+                            };
+                            let style = if is_cursor {
+                                Style::default()
+                                    .fg(app.theme.primary())
+                                    .add_modifier(Modifier::BOLD)
+                            } else {
+                                Style::default().fg(app.theme.fg())
+                            };
+                            spans.push(Span::styled(format!("{:<8}", val), style));
+                        }
+                    }
+                    lines.push(Line::from(spans));
+                    rendered += 1;
+                    k += PORT_TABLE_COLS.len();
+                    let _ = idx0;
+                } else {
+                    // Expanded sub-field (storm/trunk) as an indented editable row
+                    let is_cursor = idx0 == app.config_cursor && !app.editing;
+                    let val = if idx0 == app.config_cursor && app.editing {
                         app.edit_buffer.clone()
                     } else {
-                        cell.value.clone()
+                        f0.value.clone()
                     };
                     let style = if is_cursor {
                         Style::default()
@@ -2251,12 +2470,13 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     } else {
                         Style::default().fg(app.theme.fg())
                     };
-                    spans.push(Span::styled(format!("{:<8}", val), style));
-                }
-                lines.push(Line::from(spans));
-                rendered += 1;
-                if rendered >= max_visible {
-                    break;
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("    {:<18}", f0.label), style),
+                        Span::raw(" │ "),
+                        Span::raw(val),
+                    ]));
+                    rendered += 1;
+                    k += 1;
                 }
             }
             rendered += 1; // the column-header line
@@ -2929,9 +3149,54 @@ mod tests {
             editing: false,
             edit_buffer: String::new(),
             collapsed: std::collections::HashSet::new(),
+            expanded_ports: std::collections::HashSet::new(),
             filter: String::new(),
             filter_mode: false,
         }
+    }
+
+    #[test]
+    fn port_row_nav_moves_by_row() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let app = bare_app(sd);
+        let fields = visible_config_fields(&app);
+        let first = fields
+            .iter()
+            .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
+            .unwrap();
+        // Down from P1 col0 should land on P2 col0 (5 cells later)
+        let down = port_row_nav(&app, first, 1).expect("row down exists");
+        assert_eq!(down, first + PORT_TABLE_COLS.len());
+        // Up from there returns to first
+        assert_eq!(port_row_nav(&app, down, -1), Some(first));
+        // Column nav within a row
+        assert_eq!(port_col_nav(&app, first, 1), Some(first + 1));
+        assert_eq!(
+            port_col_nav(&app, first, -1),
+            Some(first),
+            "clamps at col 0"
+        );
+    }
+
+    #[test]
+    fn expanded_port_shows_storm_subfields() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.expanded_ports.insert(3);
+        let fields = visible_config_fields(&app);
+        let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
+        assert!(
+            labels.iter().any(|l| l.contains("P3 Storm Bcast")),
+            "storm sub-field emitted: {:?}",
+            labels
+        );
+        assert!(labels.iter().any(|l| l.contains("P3 Trunk Type")));
+        // standalone storm sections must not appear
+        assert!(!fields
+            .iter()
+            .any(|f| f.is_header && f.label.contains("Storm Port")));
     }
 
     #[test]
@@ -3067,6 +3332,7 @@ mod tests {
                     editing: false,
                     edit_buffer: String::new(),
                     collapsed: std::collections::HashSet::new(),
+                    expanded_ports: std::collections::HashSet::new(),
                     filter: String::new(),
                     filter_mode: false,
                 };
