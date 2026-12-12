@@ -771,40 +771,8 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                 app.config_cursor = field_count.saturating_sub(1);
                             }
                         }
-                        // In the Config pane, ←/→ are column navigation inside a
-                        // port row only (→ at the last column expands the port,
-                        // ← at column 0 collapses it). Elsewhere in pane 2 they do
-                        // nothing; switch switching in pane 2 is [ and ].
-                        KeyCode::Right if app.active_pane == 2 => {
-                            let cur = config_field_at(&app, app.config_cursor);
-                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
-                                if let Some(p) = port_of_label(&cur.label) {
-                                    if app.expanded_ports.contains(&p) {
-                                        if let Some(t) = port_col_nav(&app, app.config_cursor, 1) {
-                                            app.config_cursor = t;
-                                        }
-                                    } else {
-                                        app.expanded_ports.insert(p);
-                                    }
-                                }
-                            }
-                        }
-                        KeyCode::Left if app.active_pane == 2 => {
-                            let cur = config_field_at(&app, app.config_cursor);
-                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
-                                if let Some(p) = port_of_label(&cur.label) {
-                                    if app.expanded_ports.contains(&p) {
-                                        if port_col_of(&app, app.config_cursor) == 0 {
-                                            app.expanded_ports.remove(&p);
-                                        } else if let Some(t) =
-                                            port_col_nav(&app, app.config_cursor, -1)
-                                        {
-                                            app.config_cursor = t;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        // In the Config pane ←/→ do nothing (tree navigation is
+                        // ↑/↓ + Enter); switch switching in pane 2 is [ and ].
                         KeyCode::Char(']') if app.active_pane == 2 && app.switches.len() > 1 => {
                             app.current_switch = (app.current_switch + 1) % app.switches.len();
                             app.config_cursor = 0;
@@ -848,6 +816,8 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                         }
                         // Config pane: Enter toggles section collapse on
                         // headers, edits fields; '/' opens the filter
+                        // One consistent rule: Enter toggles a parent (section
+                        // header or port row), and edits a leaf field.
                         KeyCode::Enter if app.active_pane == 2 => {
                             let field = config_field_at(&app, app.config_cursor);
                             if field.is_header {
@@ -856,13 +826,14 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                 } else {
                                     app.collapsed.insert(field.section_idx);
                                 }
-                            } else if (2..=21).contains(&field.section_idx) {
-                                // Port cell: Enter expands the port if collapsed,
-                                // otherwise edits the cell
+                            } else if !field.is_header
+                                && field.section_idx == 2
+                                && field.field_idx == 0
+                            {
+                                // Port row: toggle expansion
                                 if let Some(p) = port_of_label(&field.label) {
                                     if app.expanded_ports.contains(&p) {
-                                        app.editing = true;
-                                        app.edit_buffer = field.value.clone();
+                                        app.expanded_ports.remove(&p);
                                     } else {
                                         app.expanded_ports.insert(p);
                                     }
@@ -2087,52 +2058,6 @@ fn port_of_label(label: &str) -> Option<u32> {
         .and_then(|n| n.parse().ok())
 }
 
-/// Index of the port cell at `idx` within visible fields, plus its column.
-fn port_pos(app: &TuiApp, idx: usize) -> Option<(usize, usize)> {
-    let fields = visible_config_fields(app);
-    let mut port = 0usize;
-    let mut col = 0usize;
-    for (i, f) in fields.iter().enumerate() {
-        if !f.is_header && (2..=21).contains(&f.section_idx) {
-            if i == idx {
-                return Some((port, col));
-            }
-            col += 1;
-            if col == PORT_TABLE_COLS.len() {
-                col = 0;
-                port += 1;
-            }
-        }
-    }
-    None
-}
-
-fn port_col_of(app: &TuiApp, idx: usize) -> usize {
-    port_pos(app, idx).map(|(_, c)| c).unwrap_or(0)
-}
-
-/// Move one column left/right within the current port row.
-fn port_col_nav(app: &TuiApp, idx: usize, delta: isize) -> Option<usize> {
-    let (cur_port, col) = port_pos(app, idx)?;
-    let target_col = (col as isize + delta).clamp(0, PORT_TABLE_COLS.len() as isize - 1) as usize;
-    let fields = visible_config_fields(app);
-    let mut port = 0usize;
-    let mut col = 0usize;
-    for (i, f) in fields.iter().enumerate() {
-        if !f.is_header && (2..=21).contains(&f.section_idx) {
-            if port == cur_port && col == target_col {
-                return Some(i);
-            }
-            col += 1;
-            if col == PORT_TABLE_COLS.len() {
-                col = 0;
-                port += 1;
-            }
-        }
-    }
-    None
-}
-
 fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
     let fields = visible_config_fields(app);
     fields.into_iter().nth(idx).unwrap_or(ConfigField {
@@ -2179,21 +2104,16 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
     let mut out: Vec<ConfigField> = Vec::new();
     let mut ports_emitted = false;
     for field in &all {
-        let is_port_section = (2..=21).contains(&field.section_idx);
+        // Port-related sections are folded into the tree: 2-11 port settings,
+        // 12-21 port VLAN, 24-33 storm, 35-44 trunk. STP (22) and IGMP (23)
+        // stay as standalone sections.
+        let is_port_section =
+            (2..=21).contains(&field.section_idx) || (24..=44).contains(&field.section_idx);
         if is_port_section {
             if field.is_header && !ports_emitted {
-                // Emit the synthetic merged table header once, then all cells
+                // Tree model: one synthetic "── Ports ──" section header, then one
+                // row per port. Each port row expands (Enter) into its settings.
                 ports_emitted = true;
-                if app.collapsed.contains(&2) {
-                    out.push(ConfigField {
-                        label: "── Ports ──".into(),
-                        value: String::new(),
-                        is_header: true,
-                        section_idx: 2,
-                        field_idx: 0,
-                    });
-                    continue;
-                }
                 out.push(ConfigField {
                     label: "── Ports ──".into(),
                     value: String::new(),
@@ -2201,42 +2121,50 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     section_idx: 2,
                     field_idx: 0,
                 });
-                // Cells: for each port, its attributes in column order
+                if app.collapsed.contains(&2) {
+                    continue;
+                }
                 for port in 1..=10usize {
-                    for (attr, base, fidx) in PORT_TABLE_COLS {
+                    // Inline summary of the five key attributes for the collapsed row
+                    let mut summary = String::new();
+                    for (_, base, fidx) in PORT_TABLE_COLS {
                         let sidx = match base {
                             1 => 2 + port - 1,
                             _ => 12 + port - 1,
                         };
-                        let found = all
+                        let v = all
                             .iter()
-                            .find(|x| !x.is_header && x.section_idx == sidx && x.field_idx == fidx);
-                        // Always emit exactly one cell per column so the table
-                        // columns never shift when data is missing.
-                        let mut c = match found {
-                            Some(cell) => (*cell).clone(),
-                            None => ConfigField {
-                                label: String::new(),
-                                value: String::new(),
-                                is_header: false,
-                                section_idx: sidx,
-                                field_idx: fidx,
-                            },
-                        };
-                        c.label = format!("P{} {}", port, attr);
-                        // filter check on the relabelled cell
-                        if !f.is_empty()
-                            && !c.label.to_lowercase().contains(&f)
-                            && !c.value.to_lowercase().contains(&f)
-                            && !format!("port {}", port).contains(&f)
-                        {
-                            continue;
+                            .find(|x| !x.is_header && x.section_idx == sidx && x.field_idx == fidx)
+                            .map(|c| c.value.clone())
+                            .unwrap_or_default();
+                        if !summary.is_empty() {
+                            summary.push_str(" · ");
                         }
-                        out.push(c);
+                        summary.push_str(&v);
                     }
-                    // Expanded port: append its storm + trunk settings as sub-fields
-                    if app.expanded_ports.contains(&(port as u32)) {
-                        const SUB: [(&str, usize, usize); 6] = [
+                    let expanded = app.expanded_ports.contains(&(port as u32));
+                    let marker = if expanded { "▾" } else { "▸" };
+                    let row_matches = f.is_empty()
+                        || format!("p{}", port).contains(&f)
+                        || format!("port {}", port).contains(&f)
+                        || summary.to_lowercase().contains(&f);
+                    if row_matches {
+                        out.push(ConfigField {
+                            label: format!("P{} {}", port, marker),
+                            value: summary,
+                            is_header: false,
+                            section_idx: 2,
+                            field_idx: 0, // 0 marks a port row (cells use field_idx 1-3)
+                        });
+                    }
+                    // Expanded port: its settings as editable sub-lines
+                    if expanded {
+                        const SUB: [(&str, usize, usize); 11] = [
+                            ("Status", 2, 1),
+                            ("Speed", 2, 2),
+                            ("Flow", 2, 3),
+                            ("PVID", 12, 1),
+                            ("Frame", 12, 2),
                             ("Storm Bcast", 24, 1),
                             ("Storm Mcast", 24, 2),
                             ("Storm Ucast", 24, 3),
@@ -2246,24 +2174,32 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                         ];
                         for (attr, base, fidx) in SUB {
                             let sidx = base + port - 1;
-                            if let Some(cell) = all.iter().find(|x| {
+                            let found = all.iter().find(|x| {
                                 !x.is_header && x.section_idx == sidx && x.field_idx == fidx
-                            }) {
-                                let mut c = (*cell).clone();
-                                c.label = format!("P{} {}", port, attr);
-                                if !f.is_empty()
-                                    && !c.label.to_lowercase().contains(&f)
-                                    && !c.value.to_lowercase().contains(&f)
-                                {
-                                    continue;
-                                }
-                                out.push(c);
+                            });
+                            let mut c = match found {
+                                Some(cell) => (*cell).clone(),
+                                None => ConfigField {
+                                    label: String::new(),
+                                    value: String::new(),
+                                    is_header: false,
+                                    section_idx: sidx,
+                                    field_idx: fidx,
+                                },
+                            };
+                            c.label = format!("  P{} {}", port, attr);
+                            if !f.is_empty()
+                                && !c.label.to_lowercase().contains(&f)
+                                && !c.value.to_lowercase().contains(&f)
+                            {
+                                continue;
                             }
+                            out.push(c);
                         }
                     }
                 }
             }
-            // skip original per-port section fields/headers
+            // skip original per-port/storm/trunk section fields/headers
             continue;
         }
         // Storm (24-33) and Trunk (35-44) standalone sections are folded into
@@ -2310,9 +2246,9 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         Style::default().fg(Color::Red).bg(Color::White),
     )]));
     let keys = if app.filter_mode {
-        "FILTER: type to filter, Enter/Esc=done  |  ↑↓=navigate  Enter=edit/expand  a=apply  s=save  Tab=pane  ←→=switch  q=quit"
+        "FILTER: type to filter, Enter/Esc=done  |  ↑↓=line  Enter=expand/edit  [/]=switch  a=apply  s=save  Tab=pane  q=quit"
     } else {
-        "Keys: ↑↓=line  ←→=column in port row  Enter=expand/edit  [/]=switch  /=filter  a=apply  s=save  Tab=pane  t=theme  q=quit"
+        "Keys: ↑↓=line  Enter=expand section/port or edit field  [/]=switch  /=filter  a=apply  s=save  Tab=pane  t=theme  q=quit"
     };
     lines.push(Line::from(vec![Span::styled(
         keys,
@@ -2357,156 +2293,6 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let mut rendered = 0usize; // visual lines emitted (table rows count as 1)
     while i < fields.len() && rendered < max_visible {
         let field = &fields[i];
-        // Port-table cells are recognized by section membership (2..=21), not by
-        // whether the section header is currently in the visible window — otherwise
-        // scrolling past the header degrades the table into a flat list. When a
-        // filter is active, skip the table and render matching cells as plain rows.
-        let is_port_cell = !field.is_header && (2..=21).contains(&field.section_idx);
-        if is_port_cell && !app.collapsed.contains(&2) && app.filter.trim().is_empty() {
-            // Render the whole contiguous run of port cells as a table, starting
-            // with a small header so the table is identifiable when scrolled.
-            lines.push(Line::from(vec![
-                Span::styled("      Port", Style::default().fg(app.theme.dim())),
-                Span::raw(" │ "),
-                Span::styled("Status", Style::default().fg(app.theme.dim())),
-                Span::raw(" │ "),
-                Span::styled("Speed", Style::default().fg(app.theme.dim())),
-                Span::raw(" │ "),
-                Span::styled("Flow", Style::default().fg(app.theme.dim())),
-                Span::raw(" │ "),
-                Span::styled("PVID", Style::default().fg(app.theme.dim())),
-                Span::raw(" │ "),
-                Span::styled("Frame", Style::default().fg(app.theme.dim())),
-            ]));
-            // Back up to the start of the current port row so a scrolled window
-            // never begins mid-row (which mislabels ports and shifts columns).
-            let mut row_start = i;
-            while row_start > 0
-                && !fields[row_start - 1].is_header
-                && (2..=21).contains(&fields[row_start - 1].section_idx)
-            {
-                row_start -= 1;
-            }
-            // Collect the whole ports block: port cells (sections 2-21) and,
-            // interleaved, expanded sub-fields (storm/trunk, sections 24-44),
-            // up to the next header.
-            let mut block: Vec<(usize, &ConfigField)> = Vec::new();
-            let mut j = row_start;
-            while j < fields.len()
-                && !fields[j].is_header
-                && (2..=44).contains(&fields[j].section_idx)
-            {
-                block.push((j, &fields[j]));
-                j += 1;
-            }
-            let mut k = 0usize;
-            while k < block.len() && rendered < max_visible {
-                let (idx0, f0) = block[k];
-                if (2..=21).contains(&f0.section_idx) {
-                    // A port row: this cell plus the next 4 port cells.
-                    // Port number comes from the section index, so it is correct
-                    // even when the window starts mid-table.
-                    let port_row = if f0.section_idx <= 11 {
-                        f0.section_idx as u32 - 1
-                    } else {
-                        f0.section_idx as u32 - 11
-                    };
-                    let expanded = app.expanded_ports.contains(&port_row);
-                    let marker = if expanded { "▾" } else { "▸" };
-                    // The selection arrow lives on the row label; the expand
-                    // marker follows the port number. Cursor column still
-                    // highlights its cell.
-                    let row_selected = block[k..(k + PORT_TABLE_COLS.len()).min(block.len())]
-                        .iter()
-                        .any(|(idx, c)| {
-                            *idx == app.config_cursor && (2..=21).contains(&c.section_idx)
-                        });
-                    let arrow = if row_selected && !app.editing {
-                        "▶"
-                    } else {
-                        " "
-                    };
-                    let label_style = if row_selected {
-                        Style::default()
-                            .fg(app.theme.primary())
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(app.theme.fg())
-                    };
-                    let port_label = format!("{}P{} {}", arrow, port_row, marker);
-                    let mut spans = vec![Span::styled(format!(" {:<6}", port_label), label_style)];
-                    for c in 0..PORT_TABLE_COLS.len() {
-                        if let Some(&(idx, cell)) = block.get(k + c) {
-                            if !(2..=21).contains(&cell.section_idx) {
-                                break;
-                            }
-                            spans.push(Span::raw("│ "));
-                            let is_cursor = idx == app.config_cursor && !app.editing;
-                            let val = if idx == app.config_cursor && app.editing {
-                                app.edit_buffer.clone()
-                            } else {
-                                cell.value.clone()
-                            };
-                            let style = if is_cursor {
-                                Style::default()
-                                    .fg(app.theme.primary())
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                Style::default().fg(app.theme.fg())
-                            };
-                            spans.push(Span::styled(format!("{:<8}", val), style));
-                        }
-                    }
-                    lines.push(Line::from(spans));
-                    rendered += 1;
-                    k += PORT_TABLE_COLS.len();
-                    let _ = idx0;
-                } else {
-                    // Expanded sub-field (storm/trunk) as an indented editable row
-                    let is_cursor = idx0 == app.config_cursor && !app.editing;
-                    let val = if idx0 == app.config_cursor && app.editing {
-                        app.edit_buffer.clone()
-                    } else {
-                        f0.value.clone()
-                    };
-                    let style = if is_cursor {
-                        Style::default()
-                            .fg(app.theme.primary())
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(app.theme.fg())
-                    };
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("    {:<18}", f0.label), style),
-                        Span::raw(" │ "),
-                        Span::raw(val),
-                    ]));
-                    rendered += 1;
-                    k += 1;
-                }
-            }
-            rendered += 1; // the column-header line
-            i = j;
-            continue;
-        }
-        if field.is_header && field.section_idx == 2 && field.label == "── Ports ──" {
-            // Merged ports table: header line, then rows of 5 cells
-            let marker = if app.collapsed.contains(&2) {
-                "▶"
-            } else {
-                "▼"
-            };
-            lines.push(Line::from(Span::styled(
-                format!("  {} {}", marker, field.label),
-                Style::default()
-                    .fg(app.theme.warn())
-                    .add_modifier(Modifier::BOLD),
-            )));
-            rendered += 1;
-            i += 1;
-            continue; // cells are rendered by the is_port_cell branch above
-        }
-        let field = &fields[i];
         let cursor = if i == app.config_cursor && !app.editing {
             "▶ "
         } else {
@@ -2532,7 +2318,6 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     .fg(app.theme.warn())
                     .add_modifier(Modifier::BOLD),
             )]));
-            rendered += 1;
         } else {
             let val_display = if i == app.config_cursor && app.editing {
                 app.edit_buffer.to_string()
@@ -3161,6 +2946,16 @@ mod tests {
         }
     }
 
+    fn is_port_row(f: &ConfigField) -> bool {
+        !f.is_header && f.section_idx == 2 && f.field_idx == 0
+    }
+
+    fn buffer_text(buf: &ratatui::buffer::Buffer) -> String {
+        (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
+            .collect()
+    }
+
     #[test]
     fn cursor_arrow_renders_on_selected_port_row() {
         use ratatui::backend::TestBackend;
@@ -3168,47 +2963,40 @@ mod tests {
         sd.refresh(2, true);
         let mut app = bare_app(sd);
         let fields = visible_config_fields(&app);
-        let first = fields
-            .iter()
-            .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
-            .unwrap();
-        // Select P2 (second row): first cell of port 2
-        app.config_cursor = first + PORT_TABLE_COLS.len();
+        let first = fields.iter().position(is_port_row).unwrap();
+        // Select P2 (second port row)
+        app.config_cursor = first + 1;
         let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let text: String = (0..buf.area.height)
-            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
-            .collect();
+        let text = buffer_text(terminal.backend().buffer());
         assert!(
-            text.contains("▶P2"),
+            text.contains("▶ P2"),
             "selection arrow on P2 row label: {}",
             text
         );
-        assert!(!text.contains("▶P1"), "P1 not selected");
+        assert!(!text.contains("▶ P1"), "P1 not selected");
     }
 
     #[test]
-    fn port_col_nav_moves_within_row() {
+    fn port_rows_carry_inline_summary() {
         let mut sd = mock_switch_data();
         sd.refresh(2, true);
         let app = bare_app(sd);
         let fields = visible_config_fields(&app);
-        let first = fields
-            .iter()
-            .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
-            .unwrap();
-        // Column nav within P1's row
-        assert_eq!(port_col_nav(&app, first, 1), Some(first + 1));
-        assert_eq!(
-            port_col_nav(&app, first, -1),
-            Some(first),
-            "clamps at col 0"
+        let port_rows: Vec<&ConfigField> = fields.iter().filter(|f| is_port_row(f)).collect();
+        assert_eq!(port_rows.len(), 10, "one tree row per port");
+        assert_eq!(port_rows[0].label, "P1 ▸");
+        // Summary carries the five key attributes inline, in column order
+        let v = &port_rows[0].value;
+        let pos = |s: &str| v.find(s).unwrap_or(usize::MAX);
+        for attr in ["Enabled", "Auto", "On", "All"] {
+            assert!(v.contains(attr), "summary missing {}: {}", attr, v);
+        }
+        assert!(
+            pos("Enabled") < pos("Auto") && pos("Auto") < pos("On") && pos("On") < pos("All"),
+            "summary order wrong: {}",
+            v
         );
-        // P2 col0 is 5 cells later; col nav from there stays inside P2
-        let p2 = first + PORT_TABLE_COLS.len();
-        assert_eq!(port_col_nav(&app, p2, 1), Some(p2 + 1));
-        assert_eq!(port_col_nav(&app, p2, -1), Some(p2));
     }
 
     #[test]
@@ -3220,11 +3008,18 @@ mod tests {
         let fields = visible_config_fields(&app);
         let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
         assert!(
+            labels.contains(&"P3 ▾"),
+            "expanded port row marker: {:?}",
+            labels
+        );
+        assert!(
             labels.iter().any(|l| l.contains("P3 Storm Bcast")),
             "storm sub-field emitted: {:?}",
             labels
         );
         assert!(labels.iter().any(|l| l.contains("P3 Trunk Type")));
+        // sub-fields are indented under their port row
+        assert!(labels.iter().any(|l| l.starts_with("  P3 ")));
         // standalone storm sections must not appear
         assert!(!fields
             .iter()
@@ -3232,7 +3027,7 @@ mod tests {
     }
 
     #[test]
-    fn ports_render_as_plain_rows_when_filtered() {
+    fn port_tree_filter_shows_only_matching_port() {
         use ratatui::backend::TestBackend;
         let mut sd = mock_switch_data();
         sd.refresh(2, true);
@@ -3240,78 +3035,59 @@ mod tests {
         app.filter = "p3".to_string();
         let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let text: String = (0..buf.area.height)
-            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
-            .collect();
-        assert!(text.contains("P3"), "filtered port cells show as rows");
-        // table column header row would render as "Port │ Status │ ..." on one line;
-        // with a filter active, cells render as plain "P3 Status" rows instead
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("P3 ▸"), "matching port row shows: {}", text);
         assert!(
-            text.contains("P3 Status") || text.contains("P3  Status"),
-            "plain row labels"
+            !text.contains("P1 ▸") && !text.contains("P2 ▸"),
+            "non-matching port rows hidden: {}",
+            text
         );
     }
 
     #[test]
-    fn ports_table_stays_a_table_when_scrolled() {
+    fn ports_tree_scrolls_with_cursor() {
         use ratatui::backend::TestBackend;
         let mut sd = mock_switch_data();
         sd.refresh(2, true);
         let mut app = bare_app(sd);
-        // Move cursor into the middle of the ports table so visible_start
-        // lands past the section header — the table must still render as a
-        // table, not degrade into a flat list.
+        // Put the cursor on the last port row (P10): the visible window must
+        // scroll so the selected tree row is rendered with its arrow.
         let fields = visible_config_fields(&app);
-        let first_cell = fields
-            .iter()
-            .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
-            .expect("port cells exist");
-        app.config_cursor = first_cell + 12;
+        let last = fields.iter().rposition(is_port_row).expect("port rows");
+        app.config_cursor = last;
         let mut terminal = Terminal::new(TestBackend::new(140, 20)).unwrap();
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let text: String = (0..buf.area.height)
-            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
-            .collect();
+        let text = buffer_text(terminal.backend().buffer());
         assert!(
-            text.contains("PVID"),
-            "column header must render even when scrolled: {}",
+            text.contains("▶ P10"),
+            "cursor on last port row stays visible: {}",
             text
-        );
-        assert!(
-            text.contains("P5") || text.contains("P6") || text.contains("P7"),
-            "port rows visible"
         );
     }
 
     #[test]
-    fn config_pane_renders_merged_ports_table() {
+    fn config_pane_renders_ports_tree() {
         use ratatui::backend::TestBackend;
         let mut sd = mock_switch_data();
         sd.refresh(2, true);
         let app = bare_app(sd);
         let mut terminal = Terminal::new(TestBackend::new(140, 45)).unwrap();
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let text: String = (0..buf.area.height)
-            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
-            .collect();
-        assert!(text.contains("Ports"), "ports table header missing");
-        assert!(text.contains("PVID"), "table column missing");
-        assert!(text.contains("P10"), "port row missing");
-        // Column order: Status before Speed before Flow before PVID before Frame
-        let row_start = text.find("P1").expect("P1 row");
-        let row = &text[row_start..row_start + 120];
-        let pos = |s: &str| row.find(s).unwrap_or(usize::MAX);
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("── Ports ──"), "ports tree header missing");
+        assert!(text.contains("P1 ▸"), "collapsed port row missing");
+        assert!(text.contains("P10 ▸"), "P10 row missing");
+        // No separate table header row / standalone storm+trunk sections
         assert!(
-            pos("Enabled") < pos("Auto") && pos("Auto") < pos("On"),
-            "columns misordered: {}",
-            row
+            !text.contains("Storm Port"),
+            "storm section folded into ports"
         );
+        // P1 row carries the inline summary
+        let row_start = text.find("P1 ▸").expect("P1 row");
+        let row = &text[row_start..row_start + 120];
         assert!(
-            pos("On") < pos("All"),
-            "PVID/Frame must come after Flow: {}",
+            row.contains("Enabled") && row.contains("Auto"),
+            "summary: {}",
             row
         );
     }

@@ -255,14 +255,18 @@ sks3200 -s 192.168.100.7 monitor
 ```
 
 Keys: `q` to quit, `r` to refresh now, `t` to toggle the dark/light theme,
-`Tab` to cycle panes (Ports → MAC → Config), `←`/`→` to switch between
+`Tab` to cycle panes (Ports → MAC → Config), `[`/`]` to switch between
 configured switches, `+`/`-` to adjust the refresh rate (3–60 s, default 10 s),
-arrows to scroll, `Enter` to edit a field in the Config pane.
+`↑`/`↓` to move line by line, `Enter` to expand/collapse a section or port row
+or edit a leaf field in the Config pane.
 
-Config pane: per-port settings render as one merged **Ports table**
-(Status / Speed / Flow / PVID / Frame per port). Section headers collapse
-with `Enter` (▼/▶); `/` opens a text filter; storm/trunk sections start
-collapsed. `a` applies, `s` saves to startup config.
+Config pane: a pure tree. Section headers collapse with `Enter` (▼/▶).
+Everything port-related lives under one **── Ports ──** node: each port is a
+single row (`P3 ▸`) with an inline summary (Status · Speed · Flow · PVID ·
+Frame); `Enter` on a port row expands it into its editable sub-fields
+(Status, Speed, Flow, PVID, Frame, the four storm-control rates, trunk
+type/group), indented beneath the row. `/` opens a text filter;
+`a` applies, `s` saves to startup config.
 
 The theme paints its own background, so text stays readable whatever your
 terminal's colour scheme. The initial theme follows `COLORFGBG` where the
@@ -440,6 +444,11 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 | Issue | Impact | Mitigation |
 |---|---|---|
 | **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
+
+Fixed in 0.1.13 (no longer listed above): the Config pane is now a pure tree —
+ports render as single expandable rows under one `── Ports ──` node (no more
+mixed table/column navigation; `↑`/`↓` move line-by-line, `Enter` expands a
+section or port row, or edits a leaf field, `←`/`→` are free for future use).
 
 Fixed in 0.1.10/0.1.11 (no longer listed above): TUI loop-protection now reads
 real values; `show all` includes trunk/IGMP/storm/mirror; `set network` has an
