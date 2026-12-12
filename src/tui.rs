@@ -51,6 +51,17 @@ struct SwitchData {
     port_mirror: Option<PortMirrorResponse>,
     trunk_config: Option<TrunkConfigResponse>,
     loop_protection_config: Option<LoopProtectionConfig>,
+    loop_status: Option<LoopStatusResponse>,
+    static_mac_entries: Option<Vec<StaticMacEntry>>,
+    // Transient success/info message shown in the footer (backup written, ...)
+    notice: Option<String>,
+}
+
+/// Which MAC table the MAC pane shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MacMode {
+    Dynamic,
+    Static,
 }
 
 impl SwitchData {
@@ -87,6 +98,9 @@ impl SwitchData {
             stp_config: None,
             igmp_config: None,
             loop_protection_config: None,
+            loop_status: None,
+            static_mac_entries: None,
+            notice: None,
             storm_control: None,
             port_mirror: None,
             trunk_config: None,
@@ -229,6 +243,17 @@ impl SwitchData {
 
             // 3. Dynamic MAC table: fetch when in Ports (pane 0 has split view) or MAC (pane 1),
             //    but no more often than MAC_REFRESH_INTERVAL (heavy ASIC dump on the switch)
+            if !transport_down && active_pane == 1 {
+                // Static MAC table is only needed in the MAC pane
+                match self.client.get_static_mac_entries() {
+                    Ok(entries) => {
+                        self.static_mac_entries = Some(entries);
+                        any_ok = true;
+                    }
+                    Err(e) => note_failure(&e, &mut any_ok, &mut transport_down),
+                }
+            }
+
             if !transport_down && (active_pane == 0 || active_pane == 1 || force_full) {
                 let mac_due = force_full
                     || self
@@ -312,6 +337,7 @@ impl SwitchData {
                         self.client.get_loop_protection_config(),
                         "Loop protection"
                     );
+                    fetch_cfg!(loop_status, self.client.get_loop_status(), "Loop status");
                     if let Some(e) = cfg_err {
                         if self.error.is_none() {
                             self.error = Some(format!("Config: {}", e));
@@ -570,6 +596,10 @@ struct TuiApp {
     expanded_ports: std::collections::HashSet<u32>, // ports with settings expanded
     filter: String,
     filter_mode: bool,
+    // MAC pane: dynamic vs static table
+    mac_mode: MacMode,
+    // Config pane: restore-from-file input mode (path in edit_buffer)
+    restore_mode: bool,
 }
 
 impl TuiApp {
@@ -644,6 +674,8 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
         expanded_ports: std::collections::HashSet::new(),
         filter: String::new(),
         filter_mode: false,
+        mac_mode: MacMode::Dynamic,
+        restore_mode: false,
     };
 
     app.refresh_all();
@@ -693,6 +725,54 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                         continue;
                     }
 
+                    // Restore-from-file input mode (Config pane): type a path
+                    if app.restore_mode {
+                        match key.code {
+                            KeyCode::Esc => {
+                                app.restore_mode = false;
+                                app.edit_buffer.clear();
+                            }
+                            KeyCode::Enter => {
+                                let path = app.edit_buffer.trim().to_string();
+                                app.restore_mode = false;
+                                app.edit_buffer.clear();
+                                let idx = app.current_switch;
+                                match std::fs::read_to_string(&path) {
+                                    Ok(content) => {
+                                        match app.switches[idx].client.restore_config(&content) {
+                                            Ok(r) if r.is_success() => {
+                                                app.switches[idx].notice =
+                                                    Some(format!("Restored config from {}", path));
+                                            }
+                                            Ok(r) => {
+                                                app.switches[idx].error =
+                                                    Some(format!("Restore failed: {:?}", r.result));
+                                            }
+                                            Err(e) => {
+                                                app.switches[idx].error =
+                                                    Some(format!("Restore: {}", e));
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        app.switches[idx].error =
+                                            Some(format!("Cannot read {}: {}", path, e));
+                                    }
+                                }
+                                app.refresh_all();
+                                last_tick = Instant::now();
+                            }
+                            KeyCode::Backspace => {
+                                app.edit_buffer.pop();
+                            }
+                            KeyCode::Char(c) => {
+                                app.edit_buffer.push(c);
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+
                     // Filter input mode (Config pane)
                     if app.filter_mode {
                         match key.code {
@@ -719,6 +799,11 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                     match key.code {
                         KeyCode::Char('q') | KeyCode::Char('Q') => break,
                         KeyCode::Esc => break,
+                        // In the Config pane R opens restore-from-file instead of refresh
+                        KeyCode::Char('R') if app.active_pane == 2 => {
+                            app.restore_mode = true;
+                            app.edit_buffer.clear();
+                        }
                         KeyCode::Char('r') | KeyCode::Char('R') => {
                             app.refresh_all();
                             last_tick = Instant::now();
@@ -807,6 +892,14 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                         KeyCode::Down if app.active_pane == 1 => {
                             app.scroll_offset_mac += 1;
                         }
+                        // MAC pane: toggle dynamic/static table
+                        KeyCode::Char('m') if app.active_pane == 1 => {
+                            app.mac_mode = match app.mac_mode {
+                                MacMode::Dynamic => MacMode::Static,
+                                MacMode::Static => MacMode::Dynamic,
+                            };
+                            app.scroll_offset_mac = 0;
+                        }
                         KeyCode::Up | KeyCode::Down => {}
                         KeyCode::Char('+') | KeyCode::Char('=') => {
                             app.refresh_interval = app.refresh_interval.saturating_sub(1).max(3);
@@ -838,6 +931,8 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                         app.expanded_ports.insert(p);
                                     }
                                 }
+                            } else if field.field_idx == READ_ONLY_FIELD {
+                                // Read-only status line (e.g. loop violations): no edit
                             } else {
                                 app.editing = true;
                                 app.edit_buffer = field.value.clone();
@@ -845,6 +940,32 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                         }
                         KeyCode::Char('/') if app.active_pane == 2 => {
                             app.filter_mode = true;
+                        }
+                        KeyCode::Char('b') if app.active_pane == 2 => {
+                            let idx = app.current_switch;
+                            let host = app.switches[idx].target.host.clone();
+                            match app.switches[idx].client.backup_config() {
+                                Ok(content) => {
+                                    let fname = format!(
+                                        "sks3200-backup-{}-{}.json",
+                                        host,
+                                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                                    );
+                                    match std::fs::write(&fname, content) {
+                                        Ok(()) => {
+                                            app.switches[idx].notice =
+                                                Some(format!("Backup written to {}", fname));
+                                        }
+                                        Err(e) => {
+                                            app.switches[idx].error =
+                                                Some(format!("Backup write failed: {}", e));
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    app.switches[idx].error = Some(format!("Backup: {}", e));
+                                }
+                            }
                         }
                         KeyCode::Char('a') if app.active_pane == 2 => {
                             if let Err(e) = apply_all_config(&mut app) {
@@ -1469,87 +1590,163 @@ fn render_mac_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let border_style = Style::default().fg(app.theme.border(app.active_pane == 1));
 
     let current = app.current();
-    let entries = match &current.mac_entries {
-        Some(e) => e,
-        None => {
-            let p = Paragraph::new("Waiting for data...").block(
+    match app.mac_mode {
+        MacMode::Dynamic => {
+            let entries = match &current.mac_entries {
+                Some(e) => e,
+                None => {
+                    let p = Paragraph::new("Waiting for data...").block(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .title(" MAC Table ")
+                            .border_style(border_style),
+                    );
+                    f.render_widget(p, area);
+                    return;
+                }
+            };
+
+            let max_visible = (area.height as usize).saturating_sub(3);
+            let scroll = app
+                .scroll_offset_mac
+                .min(entries.len().saturating_sub(max_visible));
+
+            let header_cells = ["MAC Address", "VLAN", "Port", "Age"].iter().map(|h| {
+                Cell::from(Span::styled(
+                    *h,
+                    Style::default().add_modifier(Modifier::BOLD),
+                ))
+            });
+            let header = Row::new(header_cells).style(
+                Style::default()
+                    .bg(app.theme.table_header_bg())
+                    .fg(app.theme.table_header_fg()),
+            );
+
+            let rows: Vec<Row> = entries
+                .iter()
+                .skip(scroll)
+                .take(max_visible)
+                .map(|e| {
+                    let age_display = if e.age_timer >= 60 {
+                        format!("{}m {:02}s", e.age_timer / 60, e.age_timer % 60)
+                    } else {
+                        format!("{}s", e.age_timer)
+                    };
+                    Row::new(vec![
+                        Cell::from(Span::styled(
+                            e.mac_addr.clone(),
+                            Style::default().fg(app.theme.fg()),
+                        )),
+                        Cell::from(Span::styled(
+                            format!("VLAN {}", e.vlan_id),
+                            Style::default().fg(app.theme.dim()),
+                        )),
+                        Cell::from(Span::styled(
+                            format!("Port {}", e.port_id),
+                            Style::default().fg(app.theme.primary()),
+                        )),
+                        Cell::from(Span::styled(
+                            age_display,
+                            Style::default().fg(app.theme.dim()),
+                        )),
+                    ])
+                })
+                .collect();
+
+            let widths = [
+                Constraint::Length(18),
+                Constraint::Length(9),
+                Constraint::Length(8),
+                Constraint::Min(8),
+            ];
+
+            let table = Table::new(rows, widths).header(header).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(" MAC Table ")
+                    .title(format!(
+                        " MAC Table ({})  churn: {}  [m=static] ",
+                        entries.len(),
+                        current.mac_churn
+                    ))
                     .border_style(border_style),
             );
-            f.render_widget(p, area);
-            return;
+
+            f.render_widget(table, area);
         }
-    };
-
-    let max_visible = (area.height as usize).saturating_sub(3);
-    let scroll = app
-        .scroll_offset_mac
-        .min(entries.len().saturating_sub(max_visible));
-
-    let header_cells = ["MAC Address", "VLAN", "Port", "Age"].iter().map(|h| {
-        Cell::from(Span::styled(
-            *h,
-            Style::default().add_modifier(Modifier::BOLD),
-        ))
-    });
-    let header = Row::new(header_cells).style(
-        Style::default()
-            .bg(app.theme.table_header_bg())
-            .fg(app.theme.table_header_fg()),
-    );
-
-    let rows: Vec<Row> = entries
-        .iter()
-        .skip(scroll)
-        .take(max_visible)
-        .map(|e| {
-            let age_display = if e.age_timer >= 60 {
-                format!("{}m {:02}s", e.age_timer / 60, e.age_timer % 60)
-            } else {
-                format!("{}s", e.age_timer)
+        MacMode::Static => {
+            let entries = match &current.static_mac_entries {
+                Some(e) => e,
+                None => {
+                    let p = Paragraph::new("Waiting for data...").block(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .title(" Static MAC Table ")
+                            .border_style(border_style),
+                    );
+                    f.render_widget(p, area);
+                    return;
+                }
             };
-            Row::new(vec![
-                Cell::from(Span::styled(
-                    e.mac_addr.clone(),
-                    Style::default().fg(app.theme.fg()),
-                )),
-                Cell::from(Span::styled(
-                    format!("VLAN {}", e.vlan_id),
-                    Style::default().fg(app.theme.dim()),
-                )),
-                Cell::from(Span::styled(
-                    format!("Port {}", e.port_id),
-                    Style::default().fg(app.theme.primary()),
-                )),
-                Cell::from(Span::styled(
-                    age_display,
-                    Style::default().fg(app.theme.dim()),
-                )),
-            ])
-        })
-        .collect();
 
-    let widths = [
-        Constraint::Length(18),
-        Constraint::Length(9),
-        Constraint::Length(8),
-        Constraint::Min(8),
-    ];
+            let max_visible = (area.height as usize).saturating_sub(3);
+            let scroll = app
+                .scroll_offset_mac
+                .min(entries.len().saturating_sub(max_visible));
 
-    let table = Table::new(rows, widths).header(header).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!(
-                " MAC Table ({})  churn: {} ",
-                entries.len(),
-                current.mac_churn
-            ))
-            .border_style(border_style),
-    );
+            let header_cells = ["MAC Address", "VLAN", "Port"].iter().map(|h| {
+                Cell::from(Span::styled(
+                    *h,
+                    Style::default().add_modifier(Modifier::BOLD),
+                ))
+            });
+            let header = Row::new(header_cells).style(
+                Style::default()
+                    .bg(app.theme.table_header_bg())
+                    .fg(app.theme.table_header_fg()),
+            );
 
-    f.render_widget(table, area);
+            let rows: Vec<Row> = entries
+                .iter()
+                .skip(scroll)
+                .take(max_visible)
+                .map(|e| {
+                    Row::new(vec![
+                        Cell::from(Span::styled(
+                            e.mac_addr.clone(),
+                            Style::default().fg(app.theme.fg()),
+                        )),
+                        Cell::from(Span::styled(
+                            format!("VLAN {}", e.vlan_id),
+                            Style::default().fg(app.theme.dim()),
+                        )),
+                        Cell::from(Span::styled(
+                            format!("Port {}", e.port_id),
+                            Style::default().fg(app.theme.primary()),
+                        )),
+                    ])
+                })
+                .collect();
+
+            let widths = [
+                Constraint::Length(18),
+                Constraint::Length(9),
+                Constraint::Min(8),
+            ];
+
+            let table = Table::new(rows, widths).header(header).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(format!(
+                        " Static MAC Table ({})  [m=dynamic] ",
+                        entries.len()
+                    ))
+                    .border_style(border_style),
+            );
+
+            f.render_widget(table, area);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1565,6 +1762,9 @@ struct ConfigField {
     section_idx: usize,
     field_idx: usize,
 }
+
+/// field_idx sentinel for read-only status lines (Enter does nothing on them).
+const READ_ONLY_FIELD: usize = usize::MAX;
 
 /// Build the complete list of config fields for the current switch.
 ///
@@ -1964,6 +2164,26 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         section_idx: s,
         field_idx: 3,
     });
+    // Read-only per-port loop-violation status from port_loop_status.json
+    let viol = current.loop_status.as_ref().map(|ls| {
+        let ports: Vec<String> = ls
+            .violations()
+            .iter()
+            .map(|(p, _)| format!("P{}", p))
+            .collect();
+        if ports.is_empty() {
+            "None".to_string()
+        } else {
+            ports.join(", ")
+        }
+    });
+    fields.push(ConfigField {
+        label: "  Violations".into(),
+        value: viol.unwrap_or_else(|| "?".into()),
+        is_header: false,
+        section_idx: s,
+        field_idx: READ_ONLY_FIELD,
+    });
     s += 1;
 
     // --- Management ---
@@ -2001,6 +2221,13 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 4,
+    });
+    fields.push(ConfigField {
+        label: "  Reboot".into(),
+        value: "[type 'yes' to confirm]".to_string(),
+        is_header: false,
+        section_idx: s,
+        field_idx: 5,
     });
     s += 1;
 
@@ -2264,9 +2491,9 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         Style::default().fg(Color::Red).bg(Color::White),
     )]));
     let keys = if app.filter_mode {
-        "FILTER: type to filter, Enter/Esc=done  |  ↑↓=line  Enter=expand/edit  [/]=switch  a=apply  s=save  Tab=pane  q=quit"
+        "FILTER: type to filter, Enter/Esc=done  |  ↑↓=line  Enter=expand/edit  [/]=switch  a=apply  s=save  b=backup  R=restore  Tab=pane  q=quit"
     } else {
-        "Keys: ↑↓=line  Enter=expand section/port or edit field  [/]=switch  /=filter  a=apply  s=save  Tab=pane  t=theme  q=quit"
+        "Keys: ↑↓=line  Enter=expand section/port or edit field  [/]=switch  /=filter  a=apply  s=save  b=backup  R=restore  Tab=pane  t=theme  q=quit"
     };
     lines.push(Line::from(vec![Span::styled(
         keys,
@@ -2287,7 +2514,21 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         lines.push(Line::from(""));
     }
 
-    if app.editing {
+    if app.restore_mode {
+        lines.push(Line::from(vec![
+            Span::styled(" RESTORE: ", Style::default().fg(app.theme.warn())),
+            Span::styled(
+                &app.edit_buffer,
+                Style::default()
+                    .fg(app.theme.fg())
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "  [Enter=restore file Esc=cancel]",
+                Style::default().fg(app.theme.dim()),
+            ),
+        ]));
+    } else if app.editing {
         lines.push(Line::from(vec![
             Span::styled(" EDITING: ", Style::default().fg(app.theme.warn())),
             Span::styled(
@@ -2311,7 +2552,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let mut rendered = 0usize; // visual lines emitted (table rows count as 1)
     while i < fields.len() && rendered < max_visible {
         let field = &fields[i];
-        let cursor = if i == app.config_cursor && !app.editing {
+        let cursor = if i == app.config_cursor && !app.editing && !app.restore_mode {
             "▶ "
         } else {
             "  "
@@ -2364,6 +2605,9 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
 /// Apply the value in `edit_buffer` to the field at `config_cursor`.
 fn apply_config_field(app: &mut TuiApp) -> Result<()> {
     let field = config_field_at(app, app.config_cursor);
+    if field.field_idx == READ_ONLY_FIELD {
+        return Ok(());
+    }
     let val = app.edit_buffer.trim().to_string();
     if val.is_empty() {
         return Ok(());
@@ -2697,6 +2941,9 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             4 if val.to_lowercase().trim() == "yes" => {
                 client.factory_reset()?;
             }
+            5 if val.to_lowercase().trim() == "yes" => {
+                client.reboot()?;
+            }
             _ => {}
         }
     } else if s >= 47 {
@@ -2777,6 +3024,13 @@ fn render_footer(f: &mut Frame, app: &TuiApp, area: Rect) {
         Span::raw(format!(" | Last: {}", time_str)),
         Span::raw(format!(" | Theme: {}", app.theme.name())),
     ];
+
+    if let Some(note) = &current.notice {
+        parts.push(Span::styled(
+            format!(" | {}", note),
+            Style::default().fg(app.theme.warn()),
+        ));
+    }
 
     if let Some(err) = &current.error {
         parts.push(Span::styled(
@@ -2961,6 +3215,8 @@ mod tests {
             expanded_ports: std::collections::HashSet::new(),
             filter: String::new(),
             filter_mode: false,
+            mac_mode: MacMode::Dynamic,
+            restore_mode: false,
         }
     }
 
@@ -3080,6 +3336,59 @@ mod tests {
         assert!(labels.iter().any(|l| l.contains("P3 Storm Bcast")));
         // Other ports' rows are filtered out
         assert!(!labels.iter().any(|l| *l == "P1 ▸" || *l == "P2 ▸"));
+    }
+
+    #[test]
+    fn static_mac_toggle_renders_static_table() {
+        use ratatui::backend::TestBackend;
+        let mut sd = mock_switch_data();
+        sd.refresh(1, true); // MAC pane: also fetches the static table
+        let mut app = bare_app(sd);
+        app.active_pane = 1;
+        app.mac_mode = MacMode::Static;
+        let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Static MAC Table"), "static title: {}", text);
+        assert!(
+            text.contains("00:00:00:00:00:01"),
+            "static entry rendered: {}",
+            text
+        );
+        // dynamic-only columns must not appear in static mode
+        assert!(!text.contains("churn:"), "no churn counter in static mode");
+    }
+
+    #[test]
+    fn loop_violations_line_is_readonly() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        let fields = visible_config_fields(&app);
+        let idx = fields
+            .iter()
+            .position(|f| f.label.trim() == "Violations")
+            .expect("violations line present");
+        assert_eq!(fields[idx].field_idx, READ_ONLY_FIELD);
+        assert_eq!(fields[idx].value, "None", "mock has no violations");
+        // Applying a read-only field is a no-op, not an error
+        app.config_cursor = idx;
+        app.edit_buffer = "yes".to_string();
+        apply_config_field(&mut app).expect("read-only apply is a no-op");
+    }
+
+    #[test]
+    fn management_section_has_reboot_action() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let app = bare_app(sd);
+        let fields = visible_config_fields(&app);
+        let reboot = fields
+            .iter()
+            .find(|f| f.label.trim() == "Reboot")
+            .expect("reboot action present");
+        assert_eq!(reboot.section_idx, 46);
+        assert_eq!(reboot.field_idx, 5);
     }
 
     #[test]
@@ -3215,6 +3524,35 @@ mod tests {
         app2.active_pane = 2;
         app2.collapsed.insert(2); // collapse the Ports node entirely
         shot("08_config_ports_collapsed", &app2, 150, 40);
+
+        // Static MAC table in the MAC pane
+        let mut sd3 = mock_switch_data();
+        sd3.refresh(1, true);
+        let mut app3 = bare_app(sd3);
+        app3.active_pane = 1;
+        app3.mac_mode = MacMode::Static;
+        shot("09_pane_static_mac", &app3, 150, 40);
+
+        // Loop Protection + Management sections (with violations + reboot)
+        let mut sd4 = mock_switch_data();
+        sd4.refresh(2, true);
+        let mut app4 = bare_app(sd4);
+        app4.active_pane = 2;
+        let fields4 = visible_config_fields(&app4);
+        app4.config_cursor = fields4
+            .iter()
+            .position(|f| f.label.contains("Loop Protection"))
+            .unwrap_or(0);
+        shot("10_config_loop_mgmt", &app4, 150, 40);
+
+        // Restore-from-file banner
+        let mut sd5 = mock_switch_data();
+        sd5.refresh(2, true);
+        let mut app5 = bare_app(sd5);
+        app5.active_pane = 2;
+        app5.restore_mode = true;
+        app5.edit_buffer = "sks3200-backup.json".to_string();
+        shot("11_config_restore_banner", &app5, 150, 40);
     }
 
     #[test]
@@ -3282,6 +3620,8 @@ mod tests {
                     expanded_ports: std::collections::HashSet::new(),
                     filter: String::new(),
                     filter_mode: false,
+                    mac_mode: MacMode::Dynamic,
+                    restore_mode: false,
                 };
                 let mut terminal = Terminal::new(TestBackend::new(140, 45)).unwrap();
                 terminal.draw(|f| draw_ui(f, &app)).unwrap();

@@ -256,17 +256,23 @@ sks3200 -s 192.168.100.7 monitor
 
 Keys: `q` to quit, `r` to refresh now, `t` to toggle the dark/light theme,
 `Tab` to cycle panes (Ports → MAC → Config), `[`/`]` to switch between
-configured switches, `+`/`-` to adjust the refresh rate (3–60 s, default 10 s),
-`↑`/`↓` to move line by line, `Enter` to expand/collapse a section or port row
-or edit a leaf field in the Config pane.
+configured switches (in Ports/MAC panes `←`/`→` also switch), `+`/`-` to
+adjust the refresh rate (3–60 s, default 10 s), `↑`/`↓` to move line by line,
+`m` in the MAC pane toggles the dynamic/static MAC table, `Enter` to
+expand/collapse a section or port row or edit a leaf field in the Config pane.
 
 Config pane: a pure tree. Section headers collapse with `Enter` (▼/▶).
 Everything port-related lives under one **── Ports ──** node: each port is a
 single row (`P3 ▸`) with an inline summary (Status · Speed · Flow · PVID ·
 Frame); `Enter` on a port row expands it into its editable sub-fields
 (Status, Speed, Flow, PVID, Frame, the four storm-control rates, trunk
-type/group), indented beneath the row. `/` opens a text filter;
-`a` applies, `s` saves to startup config.
+type/group), indented beneath the row. The Loop Protection section also
+shows a read-only **Violations** line (which ports loop-detected), and the
+Management section offers clear statistics / clear MAC / save / factory
+reset / reboot (the last two need typing `yes`). `/` opens a text filter;
+`a` applies, `s` saves to startup config, `b` backs the full config up to a
+timestamped JSON file in the current directory, `R` restores from a file
+(type the path, `Enter` to apply).
 
 The theme paints its own background, so text stays readable whatever your
 terminal's colour scheme. The initial theme follows `COLORFGBG` where the
@@ -444,6 +450,11 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 | Issue | Impact | Mitigation |
 |---|---|---|
 | **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
+
+Fixed in 0.1.15: the TUI now covers the remaining CLI surface — static MAC
+table (`m` in the MAC pane), loop-violation status (read-only line in Loop
+Protection), reboot (Management, `yes` confirm), and backup/restore
+(`b` writes a timestamped JSON snapshot, `R` restores from a file).
 
 Fixed in 0.1.14: a text filter that matches a port's sub-field (e.g. `storm`)
 now keeps the parent port row visible, so matches always have their context.
