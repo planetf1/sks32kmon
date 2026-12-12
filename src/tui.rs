@@ -2080,6 +2080,22 @@ const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
     ("Frame", 2, 2),  // field 2
 ];
 
+/// Sub-fields shown when a port row is expanded: (label, section base, field
+/// index). Section base + port - 1 gives the concrete section.
+const PORT_SUBFIELDS: [(&str, usize, usize); 11] = [
+    ("Status", 2, 1),
+    ("Speed", 2, 2),
+    ("Flow", 2, 3),
+    ("PVID", 12, 1),
+    ("Frame", 12, 2),
+    ("Storm Bcast", 24, 1),
+    ("Storm Mcast", 24, 2),
+    ("Storm Ucast", 24, 3),
+    ("Storm Unmcast", 24, 4),
+    ("Trunk Type", 35, 1),
+    ("Trunk Group", 35, 2),
+];
+
 /// Apply collapse + filter to the flat field list.
 ///
 /// - Collapsed sections show only their header.
@@ -2148,7 +2164,22 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                         || format!("p{}", port).contains(&f)
                         || format!("port {}", port).contains(&f)
                         || summary.to_lowercase().contains(&f);
-                    if row_matches {
+                    // If a filter matches one of the expanded sub-fields, keep
+                    // the parent row visible so the sub-field has context.
+                    let sub_matches = expanded
+                        && !f.is_empty()
+                        && PORT_SUBFIELDS.iter().any(|(attr, base, fidx)| {
+                            let sidx = base + port - 1;
+                            let cell = all.iter().find(|x| {
+                                !x.is_header && x.section_idx == sidx && x.field_idx == *fidx
+                            });
+                            let label = format!("p{} {}", port, attr).to_lowercase();
+                            label.contains(&f)
+                                || cell
+                                    .map(|c| c.value.to_lowercase().contains(&f))
+                                    .unwrap_or(false)
+                        });
+                    if row_matches || sub_matches {
                         out.push(ConfigField {
                             label: format!("P{} {}", port, marker),
                             value: summary,
@@ -2159,20 +2190,7 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     }
                     // Expanded port: its settings as editable sub-lines
                     if expanded {
-                        const SUB: [(&str, usize, usize); 11] = [
-                            ("Status", 2, 1),
-                            ("Speed", 2, 2),
-                            ("Flow", 2, 3),
-                            ("PVID", 12, 1),
-                            ("Frame", 12, 2),
-                            ("Storm Bcast", 24, 1),
-                            ("Storm Mcast", 24, 2),
-                            ("Storm Ucast", 24, 3),
-                            ("Storm Unmcast", 24, 4),
-                            ("Trunk Type", 35, 1),
-                            ("Trunk Group", 35, 2),
-                        ];
-                        for (attr, base, fidx) in SUB {
+                        for (attr, base, fidx) in PORT_SUBFIELDS {
                             let sidx = base + port - 1;
                             let found = all.iter().find(|x| {
                                 !x.is_header && x.section_idx == sidx && x.field_idx == fidx
@@ -3045,6 +3063,26 @@ mod tests {
     }
 
     #[test]
+    fn filter_matching_subfield_keeps_parent_port_row() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.filter = "storm".to_string();
+        app.expanded_ports.insert(3);
+        let fields = visible_config_fields(&app);
+        let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
+        // The P3 parent row stays visible so its storm sub-fields have context
+        assert!(
+            labels.contains(&"P3 ▾"),
+            "parent port row kept when sub-field matches filter: {:?}",
+            labels
+        );
+        assert!(labels.iter().any(|l| l.contains("P3 Storm Bcast")));
+        // Other ports' rows are filtered out
+        assert!(!labels.iter().any(|l| *l == "P1 ▸" || *l == "P2 ▸"));
+    }
+
+    #[test]
     fn ports_tree_scrolls_with_cursor() {
         use ratatui::backend::TestBackend;
         let mut sd = mock_switch_data();
@@ -3090,6 +3128,93 @@ mod tests {
             "summary: {}",
             row
         );
+    }
+
+    /// Manual visual-review helper: renders frames of the real draw_ui into
+    /// /tmp/sks_shots/*.txt. Run with:
+    ///   cargo test --all-features dump_screenshots -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual visual review; dumps frames to /tmp/sks_shots"]
+    fn dump_screenshots() {
+        use ratatui::backend::TestBackend;
+        use std::fs;
+        let dir = "/tmp/sks_shots";
+        fs::create_dir_all(dir).unwrap();
+
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.active_pane = 2;
+
+        let shot = |name: &str, app: &TuiApp, w: u16, h: u16| {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|f| draw_ui(f, app)).unwrap();
+            // split buffer into lines for readability
+            let lines: Vec<String> = (0..terminal.backend().buffer().area.height)
+                .map(|y| {
+                    (0..terminal.backend().buffer().area.width)
+                        .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                        .collect::<String>()
+                        .trim_end()
+                        .to_string()
+                })
+                .collect();
+            fs::write(format!("{}/{}.txt", dir, name), lines.join("\n")).unwrap();
+        };
+
+        shot("01_config_default", &app, 150, 40);
+
+        let fields = visible_config_fields(&app);
+        let ports_hdr = fields
+            .iter()
+            .position(|f| f.is_header && f.label.contains("Ports"))
+            .unwrap();
+        app.config_cursor = ports_hdr + 1; // P1 row
+        app.expanded_ports.insert(1);
+        app.expanded_ports.insert(2);
+        shot("02_config_p1_p2_expanded", &app, 150, 40);
+
+        let fields = visible_config_fields(&app);
+        let last = fields.iter().rposition(is_port_row).unwrap();
+        app.config_cursor = last; // P10 row
+        shot("03_config_scrolled_to_p10", &app, 150, 40);
+
+        app.expanded_ports.clear();
+        app.filter = "storm".to_string();
+        app.expanded_ports.insert(3);
+        let fields = visible_config_fields(&app);
+        app.config_cursor = fields
+            .iter()
+            .position(|f| f.label.contains("Storm Bcast"))
+            .unwrap_or(ports_hdr);
+        shot("04_config_filter_storm", &app, 150, 40);
+
+        app.filter.clear();
+        app.expanded_ports.clear();
+        app.expanded_ports.insert(5);
+        let fields = visible_config_fields(&app);
+        let speed = fields
+            .iter()
+            .position(|f| f.label.contains("P5 Speed"))
+            .unwrap();
+        app.config_cursor = speed;
+        app.editing = true;
+        app.edit_buffer = "Auto".to_string();
+        shot("05_config_editing_p5_speed", &app, 150, 40);
+        app.editing = false;
+
+        app.active_pane = 0;
+        shot("06_pane_ports", &app, 150, 40);
+        app.active_pane = 1;
+        shot("07_pane_mac", &app, 150, 40);
+        app.active_pane = 2;
+        app.config_cursor = 0;
+        let mut sd2 = mock_switch_data();
+        sd2.refresh(2, true);
+        let mut app2 = bare_app(sd2);
+        app2.active_pane = 2;
+        app2.collapsed.insert(2); // collapse the Ports node entirely
+        shot("08_config_ports_collapsed", &app2, 150, 40);
     }
 
     #[test]

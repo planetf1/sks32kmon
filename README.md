@@ -445,6 +445,9 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 |---|---|---|
 | **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
 
+Fixed in 0.1.14: a text filter that matches a port's sub-field (e.g. `storm`)
+now keeps the parent port row visible, so matches always have their context.
+
 Fixed in 0.1.13 (no longer listed above): the Config pane is now a pure tree —
 ports render as single expandable rows under one `── Ports ──` node (no more
 mixed table/column navigation; `↑`/`↓` move line-by-line, `Enter` expands a
