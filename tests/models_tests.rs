@@ -767,3 +767,41 @@ fn test_network_request_auto_dns_independent() {
     assert_eq!(v["dhcpEnabled"], "1");
     assert_eq!(v["autoDnsEnabled"], "0");
 }
+
+// ---------------------------------------------------------------------------
+// StpConfigRequest — per-port edge / path cost write shapes
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_stp_edge_request_shape() {
+    use sks3200::write_models::StpConfigRequest;
+    let r = StpConfigRequest::set_edge(3, true);
+    let j = serde_json::to_value(&r).unwrap();
+    assert_eq!(j["Port_3"]["Stp_Edge_3"], "1");
+    assert_eq!(j["num_ports"], "10");
+    assert!(
+        j.get("stp_enable").is_none(),
+        "edge write must not touch global state"
+    );
+
+    let r = StpConfigRequest::set_edge(3, false);
+    let j = serde_json::to_value(&r).unwrap();
+    assert_eq!(j["Port_3"]["Stp_Edge_3"], "0");
+}
+
+#[test]
+fn test_stp_path_cost_request_shape() {
+    use sks3200::write_models::StpConfigRequest;
+    let r = StpConfigRequest::set_path_cost(7, 200);
+    let j = serde_json::to_value(&r).unwrap();
+    assert_eq!(j["Port_7"]["Stp_PathCost_7"], "200");
+    assert_eq!(j["num_ports"], "10");
+}
+
+#[test]
+fn test_stp_mode_request() {
+    use sks3200::write_models::StpConfigRequest;
+    let r = StpConfigRequest::mode("rstp");
+    let j = serde_json::to_value(&r).unwrap();
+    assert_eq!(j["stp_rstp_mode"], "RSTP");
+}

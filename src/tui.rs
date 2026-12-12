@@ -596,6 +596,8 @@ struct TuiApp {
     expanded_ports: std::collections::HashSet<u32>, // ports with settings expanded
     filter: String,
     filter_mode: bool,
+    // STP section: per-port rows expanded (like the Ports tree)
+    expanded_stp: std::collections::HashSet<u32>,
     // MAC pane: dynamic vs static table
     mac_mode: MacMode,
     // Config pane: restore-from-file input mode (path in edit_buffer)
@@ -674,6 +676,7 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
         expanded_ports: std::collections::HashSet::new(),
         filter: String::new(),
         filter_mode: false,
+        expanded_stp: std::collections::HashSet::new(),
         mac_mode: MacMode::Dynamic,
         restore_mode: false,
     };
@@ -930,6 +933,17 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                     } else {
                                         app.expanded_ports.insert(p);
                                     }
+                                }
+                            } else if !field.is_header
+                                && field.section_idx == 22
+                                && (100..=110).contains(&field.field_idx)
+                            {
+                                // STP per-port row: toggle expansion
+                                let p = (field.field_idx - 100) as u32;
+                                if app.expanded_stp.contains(&p) {
+                                    app.expanded_stp.remove(&p);
+                                } else {
+                                    app.expanded_stp.insert(p);
                                 }
                             } else if field.field_idx == READ_ONLY_FIELD {
                                 // Read-only status line (e.g. loop violations): no edit
@@ -1953,6 +1967,53 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             section_idx: s,
             field_idx: 1,
         });
+        fields.push(ConfigField {
+            label: "  Mode".into(),
+            value: st.stp_rstp_mode.clone(),
+            is_header: false,
+            section_idx: s,
+            field_idx: 2,
+        });
+        // Per-port rows (expandable in the view): field_idx 100+port is the
+        // row; sub-fields use 200+port (Edge), 300+port (Cost), READ_ONLY (Status)
+        let n_ports: u32 = st.num_ports.parse().unwrap_or(10);
+        let raw_get = |port: u32, key: &str| -> String {
+            st.raw
+                .get(format!("Port_{}", port))
+                .and_then(|p| p.get(key))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        for port in 1..=n_ports {
+            let edge = raw_get(port, &format!("Stp_Edge_{}", port));
+            let cost = raw_get(port, &format!("Stp_PathCost_{}", port));
+            let status = raw_get(port, &format!("Stp_Status_{}", port));
+            let edge_disp = if edge == "1" { "Yes" } else { "No" };
+            let cost_disp = if cost.is_empty() {
+                "auto".to_string()
+            } else {
+                cost
+            };
+            let status_disp = if st.stp_enable != "1" {
+                "Disabled".to_string()
+            } else {
+                match status.as_str() {
+                    "Forward" => "Fwd".to_string(),
+                    "Blocking" => "Blk".to_string(),
+                    "Listening" => "Lst".to_string(),
+                    "Learning" => "Lrn".to_string(),
+                    other => other.to_string(),
+                }
+            };
+            fields.push(ConfigField {
+                label: format!("P{} ▸", port),
+                value: format!("Edge {} · Cost {} · {}", edge_disp, cost_disp, status_disp),
+                is_header: false,
+                section_idx: s,
+                field_idx: 100 + port as usize,
+            });
+        }
     }
     s += 1;
 
@@ -2452,6 +2513,82 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
         if (24..=33).contains(&field.section_idx) || (35..=44).contains(&field.section_idx) {
             continue;
         }
+        // STP per-port rows (section 22, field_idx 100+port): expandable tree
+        // rows like the Ports node. Sub-fields: 200+port = Edge (editable),
+        // 300+port = Cost (editable), READ_ONLY_FIELD = Status.
+        if field.section_idx == 22 && (100..=110).contains(&field.field_idx) {
+            if app.collapsed.contains(&22) {
+                continue;
+            }
+            let port = (field.field_idx - 100) as u32;
+            let expanded = app.expanded_stp.contains(&port);
+            let mut row = field.clone();
+            row.label = format!("P{} {}", port, if expanded { "▾" } else { "▸" });
+            let stp = app.current().stp_config.clone();
+            let raw_get = |key: &str| -> String {
+                stp.as_ref()
+                    .and_then(|s| s.raw.get(format!("Port_{}", port)))
+                    .and_then(|p| p.get(key))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let edge_v = raw_get(&format!("Stp_Edge_{}", port));
+            let edge_disp = if edge_v == "1" { "Yes" } else { "No" }.to_string();
+            let cost_v = raw_get(&format!("Stp_PathCost_{}", port));
+            let cost_disp = if cost_v.is_empty() {
+                "auto".to_string()
+            } else {
+                cost_v
+            };
+            let status_v = raw_get(&format!("Stp_Status_{}", port));
+            let enabled = stp.as_ref().map(|s| s.stp_enable == "1").unwrap_or(false);
+            let status_disp = if !enabled {
+                "Disabled".to_string()
+            } else {
+                match status_v.as_str() {
+                    "Forward" => "Fwd".to_string(),
+                    "Blocking" => "Blk".to_string(),
+                    "Listening" => "Lst".to_string(),
+                    "Learning" => "Lrn".to_string(),
+                    other => other.to_string(),
+                }
+            };
+            let subs = [
+                (format!("  P{} Edge", port), edge_disp, 200 + port as usize),
+                (format!("  P{} Cost", port), cost_disp, 300 + port as usize),
+                (format!("  P{} Status", port), status_disp, READ_ONLY_FIELD),
+            ];
+            let row_matches = f.is_empty()
+                || row.label.to_lowercase().contains(&f)
+                || row.value.to_lowercase().contains(&f);
+            let sub_matches = expanded
+                && !f.is_empty()
+                && subs.iter().any(|(l, v, _)| {
+                    l.to_lowercase().contains(&f) || v.to_lowercase().contains(&f)
+                });
+            if row_matches || sub_matches {
+                out.push(row);
+            }
+            if expanded {
+                for (label, value, fidx) in subs {
+                    if !f.is_empty()
+                        && !label.to_lowercase().contains(&f)
+                        && !value.to_lowercase().contains(&f)
+                    {
+                        continue;
+                    }
+                    out.push(ConfigField {
+                        label,
+                        value,
+                        is_header: false,
+                        section_idx: 22,
+                        field_idx: fidx,
+                    });
+                }
+            }
+            continue;
+        }
         if field.is_header {
             out.push(field.clone());
             continue;
@@ -2706,14 +2843,32 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         };
         client.set_port_vlan(&PortVlanRequest::single_port(port_id, pvid, ft)?)?;
     } else if s == 22 {
-        // STP
-        let en = val.to_lowercase().contains("enabled");
-        let req = if en {
-            StpConfigRequest::enable()
-        } else {
-            StpConfigRequest::disable()
-        };
-        client.set_stp_config(&req)?;
+        // STP: 1 = global state, 2 = mode, 200+port = edge, 300+port = path cost
+        match field.field_idx {
+            1 => {
+                let en = matches!(val.to_lowercase().as_str(), "enabled" | "on" | "1" | "yes");
+                let req = if en {
+                    StpConfigRequest::enable()
+                } else {
+                    StpConfigRequest::disable()
+                };
+                client.set_stp_config(&req)?;
+            }
+            2 => {
+                client.set_stp_config(&StpConfigRequest::mode(&val))?;
+            }
+            p @ 200..=210 => {
+                let port = (p - 200) as u32;
+                let on = matches!(val.to_lowercase().as_str(), "on" | "yes" | "1" | "enabled");
+                client.set_stp_config(&StpConfigRequest::set_edge(port, on))?;
+            }
+            c @ 300..=310 => {
+                let port = (c - 300) as u32;
+                let cost: u32 = val.parse().unwrap_or(0);
+                client.set_stp_config(&StpConfigRequest::set_path_cost(port, cost))?;
+            }
+            _ => {}
+        }
     } else if s == 23 {
         // IGMP
         let ig = client.get_igmp_config()?;
@@ -3215,6 +3370,7 @@ mod tests {
             expanded_ports: std::collections::HashSet::new(),
             filter: String::new(),
             filter_mode: false,
+            expanded_stp: std::collections::HashSet::new(),
             mac_mode: MacMode::Dynamic,
             restore_mode: false,
         }
@@ -3375,6 +3531,50 @@ mod tests {
         app.config_cursor = idx;
         app.edit_buffer = "yes".to_string();
         apply_config_field(&mut app).expect("read-only apply is a no-op");
+    }
+
+    #[test]
+    fn stp_section_has_expandable_port_rows() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        let fields = visible_config_fields(&app);
+        let rows: Vec<&ConfigField> = fields
+            .iter()
+            .filter(|f| f.section_idx == 22 && (100..=110).contains(&f.field_idx))
+            .collect();
+        assert_eq!(rows.len(), 10, "one STP row per port");
+        assert_eq!(rows[0].label, "P1 ▸");
+        assert!(rows[0].value.contains("Edge"), "summary: {}", rows[0].value);
+        // Expand P2 -> editable Edge/Cost + read-only Status sub-fields
+        app.expanded_stp.insert(2);
+        let fields = visible_config_fields(&app);
+        let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
+        assert!(labels.contains(&"P2 ▾"), "expanded marker: {:?}", labels);
+        assert!(labels.contains(&"  P2 Edge"));
+        assert!(labels.contains(&"  P2 Cost"));
+        let status = fields.iter().find(|f| f.label == "  P2 Status").unwrap();
+        assert_eq!(status.field_idx, READ_ONLY_FIELD);
+    }
+
+    #[test]
+    fn stp_edge_apply_writes_per_port_edge() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.expanded_stp.insert(3);
+        let fields = visible_config_fields(&app);
+        let idx = fields.iter().position(|f| f.label == "  P3 Edge").unwrap();
+        app.config_cursor = idx;
+        app.edit_buffer = "Yes".to_string();
+        apply_config_field(&mut app).expect("edge apply ok");
+        let stp = app.switches[0].client.get_stp_config().unwrap();
+        let edge = stp
+            .raw
+            .get("Port_3")
+            .and_then(|p| p.get("Stp_Edge_3"))
+            .and_then(|v| v.as_str());
+        assert_eq!(edge, Some("1"), "mock merged per-port edge into raw");
     }
 
     #[test]
@@ -3553,6 +3753,19 @@ mod tests {
         app5.restore_mode = true;
         app5.edit_buffer = "sks3200-backup.json".to_string();
         shot("11_config_restore_banner", &app5, 150, 40);
+
+        // STP section with one port expanded (edge/cost/status sub-fields)
+        let mut sd6 = mock_switch_data();
+        sd6.refresh(2, true);
+        let mut app6 = bare_app(sd6);
+        app6.active_pane = 2;
+        app6.expanded_stp.insert(1);
+        let fields6 = visible_config_fields(&app6);
+        app6.config_cursor = fields6
+            .iter()
+            .position(|f| f.label.contains("STP"))
+            .unwrap_or(0);
+        shot("12_config_stp_expanded", &app6, 150, 40);
     }
 
     #[test]
@@ -3620,6 +3833,7 @@ mod tests {
                     expanded_ports: std::collections::HashSet::new(),
                     filter: String::new(),
                     filter_mode: false,
+                    expanded_stp: std::collections::HashSet::new(),
                     mac_mode: MacMode::Dynamic,
                     restore_mode: false,
                 };

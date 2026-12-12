@@ -266,10 +266,12 @@ Everything port-related lives under one **── Ports ──** node: each port 
 single row (`P3 ▸`) with an inline summary (Status · Speed · Flow · PVID ·
 Frame); `Enter` on a port row expands it into its editable sub-fields
 (Status, Speed, Flow, PVID, Frame, the four storm-control rates, trunk
-type/group), indented beneath the row. The Loop Protection section also
-shows a read-only **Violations** line (which ports loop-detected), and the
-Management section offers clear statistics / clear MAC / save / factory
-reset / reboot (the last two need typing `yes`). `/` opens a text filter;
+type/group), indented beneath the row. The STP section has global State and
+Mode plus one expandable row per port (`P3 ▸` → Edge / Cost / Status, with
+Status read-only). The Loop Protection section also shows a read-only
+**Violations** line (which ports loop-detected), and the Management section
+offers clear statistics / clear MAC / save / factory reset / reboot (the
+last two need typing `yes`). `/` opens a text filter;
 `a` applies, `s` saves to startup config, `b` backs the full config up to a
 timestamped JSON file in the current directory, `R` restores from a file
 (type the path, `Enter` to apply).
@@ -324,7 +326,7 @@ dashboard keeps its request load low:
 | `set igmp` | Configure IGMP snooping |
 | `set network` | Update IPv4 network settings |
 | `set storm` | Configure storm control rates |
-| `set stp` | Enable/disable Spanning Tree Protocol |
+| `set stp` | `--action enable\|disable`, `--mode stp\|rstp`, or per-port `--port N --edge on|off` / `--port N --cost <u32>` |
 | `set mirror` | Configure port mirroring |
 | `set trunk` | Configure trunk/LACP per-port |
 | `set loop-protection` | Configure loop protection |
@@ -450,6 +452,10 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 | Issue | Impact | Mitigation |
 |---|---|---|
 | **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
+
+Fixed in 0.1.16: per-port STP settings are now editable — `set stp --port N
+--edge on|off` / `--cost <u32>` / `--mode stp|rstp` in the CLI, and expandable
+per-port Edge/Cost/Status rows in the TUI STP section.
 
 Fixed in 0.1.15: the TUI now covers the remaining CLI surface — static MAC
 table (`m` in the MAC pane), loop-violation status (read-only line in Loop

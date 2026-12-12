@@ -570,6 +570,17 @@ impl MockSwitchClient {
         if let Some(ref v) = request.stp_rstp_mode {
             state.stp_config.stp_rstp_mode = v.clone();
         }
+        // Merge per-port raw keys (edge / path cost) into the stored blob
+        if let Some(req_raw) = request.raw.as_object() {
+            if !state.stp_config.raw.is_object() {
+                state.stp_config.raw = serde_json::json!({});
+            }
+            if let Some(raw) = state.stp_config.raw.as_object_mut() {
+                for (k, v) in req_raw {
+                    raw.insert(k.clone(), v.clone());
+                }
+            }
+        }
         Ok(WriteResponse {
             result: Some("success".to_string()),
         })

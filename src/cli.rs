@@ -267,11 +267,23 @@ pub enum SetCommand {
         #[arg(long, default_value_t = 0)]
         unmcast: u32,
     },
-    /// Enable or disable Spanning Tree Protocol
+    /// Configure Spanning Tree Protocol
     Stp {
-        /// Action: enable or disable
+        /// Global action: enable or disable
         #[arg(long, value_parser = ["enable", "disable"])]
-        action: String,
+        action: Option<String>,
+        /// STP mode: stp or rstp
+        #[arg(long, value_parser = ["stp", "rstp"])]
+        mode: Option<String>,
+        /// Port number for per-port settings (1-10)
+        #[arg(long)]
+        port: Option<u32>,
+        /// Per-port edge (PortFast) flag: on or off (needs --port)
+        #[arg(long, value_parser = ["on", "off"])]
+        edge: Option<String>,
+        /// Per-port path cost (needs --port)
+        #[arg(long)]
+        cost: Option<u32>,
     },
     /// Configure port mirroring
     Mirror {
@@ -529,7 +541,21 @@ fn run_command_on(
             } => cmd_storm_set(
                 client, json, *port, *broadcast, *multicast, *unicast, *unmcast,
             ),
-            SetCommand::Stp { action } => cmd_stp_set(client, json, action),
+            SetCommand::Stp {
+                action,
+                mode,
+                port,
+                edge,
+                cost,
+            } => cmd_stp_set(
+                client,
+                json,
+                action.as_deref(),
+                mode.as_deref(),
+                *port,
+                edge.as_deref(),
+                *cost,
+            ),
             SetCommand::Mirror {
                 monitor_port,
                 source_ingress,
@@ -1742,19 +1768,41 @@ fn cmd_storm_set(
     Ok(())
 }
 
-fn cmd_stp_set(client: &ApiClient, json: bool, action: &str) -> Result<()> {
-    let enable = match action {
-        "enable" => true,
-        "disable" => false,
-        _ => anyhow::bail!(
-            "Invalid STP action: '{}'. Use 'enable' or 'disable'.",
-            action
-        ),
-    };
-    let request = if enable {
-        StpConfigRequest::enable()
+fn cmd_stp_set(
+    client: &ApiClient,
+    json: bool,
+    action: Option<&str>,
+    mode: Option<&str>,
+    port: Option<u32>,
+    edge: Option<&str>,
+    cost: Option<u32>,
+) -> Result<()> {
+    let (request, desc) = if let Some(a) = action {
+        match a {
+            "enable" => (StpConfigRequest::enable(), "enable".to_string()),
+            "disable" => (StpConfigRequest::disable(), "disable".to_string()),
+            _ => anyhow::bail!("Invalid STP action: '{}'. Use 'enable' or 'disable'.", a),
+        }
+    } else if let Some(m) = mode {
+        (
+            StpConfigRequest::mode(m),
+            format!("mode {}", m.to_uppercase()),
+        )
+    } else if let (Some(p), Some(e)) = (port, edge) {
+        (
+            StpConfigRequest::set_edge(p, e == "on"),
+            format!("port {} edge {}", p, e),
+        )
+    } else if let (Some(p), Some(c)) = (port, cost) {
+        (
+            StpConfigRequest::set_path_cost(p, c),
+            format!("port {} path cost {}", p, c),
+        )
     } else {
-        StpConfigRequest::disable()
+        anyhow::bail!(
+            "Nothing to do. Use --action enable|disable, --mode stp|rstp, \
+             --port N --edge on|off, or --port N --cost <u32>."
+        )
     };
 
     if json {
@@ -1763,20 +1811,12 @@ fn cmd_stp_set(client: &ApiClient, json: bool, action: &str) -> Result<()> {
     }
 
     if client.is_mock() {
-        println!(
-            " {} STP: {}",
-            "◌ MOCK".yellow(),
-            if enable { "enable" } else { "disable" }
-        );
+        println!(" {} STP: {}", "◌ MOCK".yellow(), desc);
     }
 
     let resp = client.set_stp_config(&request)?;
     if resp.is_success() {
-        println!(
-            "  {} STP {}",
-            "✓".green(),
-            if enable { "enabled" } else { "disabled" }
-        );
+        println!("  {} STP {}", "✓".green(), desc);
     } else {
         println!("  {} Failed to update STP config", "✗".red());
     }

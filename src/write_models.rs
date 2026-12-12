@@ -411,6 +411,47 @@ impl StpConfigRequest {
             ..Default::default()
         }
     }
+
+    /// Set the STP mode ("STP" or "RSTP"; case-insensitive input).
+    pub fn mode(mode: &str) -> Self {
+        Self {
+            stp_rstp_mode: Some(mode.to_uppercase()),
+            ..Default::default()
+        }
+    }
+
+    /// Set one port's edge (PortFast) flag. Raw shape mirrors the GET
+    /// response: `{"Port_<n>": {"Stp_Edge_<n>": "1"|"0"}}`.
+    pub fn set_edge(port: u32, on: bool) -> Self {
+        let mut inner = serde_json::Map::new();
+        inner.insert(
+            format!("Stp_Edge_{}", port),
+            serde_json::Value::String(if on { "1" } else { "0" }.to_string()),
+        );
+        let mut outer = serde_json::Map::new();
+        outer.insert(format!("Port_{}", port), serde_json::Value::Object(inner));
+        Self {
+            num_ports: Some("10".to_string()),
+            raw: serde_json::Value::Object(outer),
+            ..Default::default()
+        }
+    }
+
+    /// Set one port's path cost. Raw shape: `{"Port_<n>": {"Stp_PathCost_<n>": "<cost>"}}`.
+    pub fn set_path_cost(port: u32, cost: u32) -> Self {
+        let mut inner = serde_json::Map::new();
+        inner.insert(
+            format!("Stp_PathCost_{}", port),
+            serde_json::Value::String(cost.to_string()),
+        );
+        let mut outer = serde_json::Map::new();
+        outer.insert(format!("Port_{}", port), serde_json::Value::Object(inner));
+        Self {
+            num_ports: Some("10".to_string()),
+            raw: serde_json::Value::Object(outer),
+            ..Default::default()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
