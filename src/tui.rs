@@ -2242,22 +2242,31 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                             1 => 2 + port - 1,
                             _ => 12 + port - 1,
                         };
-                        if let Some(cell) = all
+                        let found = all
                             .iter()
-                            .find(|x| !x.is_header && x.section_idx == sidx && x.field_idx == fidx)
+                            .find(|x| !x.is_header && x.section_idx == sidx && x.field_idx == fidx);
+                        // Always emit exactly one cell per column so the table
+                        // columns never shift when data is missing.
+                        let mut c = match found {
+                            Some(cell) => (*cell).clone(),
+                            None => ConfigField {
+                                label: String::new(),
+                                value: String::new(),
+                                is_header: false,
+                                section_idx: sidx,
+                                field_idx: fidx,
+                            },
+                        };
+                        c.label = format!("P{} {}", port, attr);
+                        // filter check on the relabelled cell
+                        if !f.is_empty()
+                            && !c.label.to_lowercase().contains(&f)
+                            && !c.value.to_lowercase().contains(&f)
+                            && !format!("port {}", port).contains(&f)
                         {
-                            let mut c = (*cell).clone();
-                            c.label = format!("P{} {}", port, attr);
-                            // filter check on the relabelled cell
-                            if !f.is_empty()
-                                && !c.label.to_lowercase().contains(&f)
-                                && !c.value.to_lowercase().contains(&f)
-                                && !format!("port {}", port).contains(&f)
-                            {
-                                continue;
-                            }
-                            out.push(c);
+                            continue;
                         }
+                        out.push(c);
                     }
                     // Expanded port: append its storm + trunk settings as sub-fields
                     if app.expanded_ports.contains(&(port as u32)) {
@@ -2403,11 +2412,20 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Span::raw(" │ "),
                 Span::styled("Frame", Style::default().fg(app.theme.dim())),
             ]));
+            // Back up to the start of the current port row so a scrolled window
+            // never begins mid-row (which mislabels ports and shifts columns).
+            let mut row_start = i;
+            while row_start > 0
+                && !fields[row_start - 1].is_header
+                && (2..=21).contains(&fields[row_start - 1].section_idx)
+            {
+                row_start -= 1;
+            }
             // Collect the whole ports block: port cells (sections 2-21) and,
             // interleaved, expanded sub-fields (storm/trunk, sections 24-44),
             // up to the next header.
             let mut block: Vec<(usize, &ConfigField)> = Vec::new();
-            let mut j = i;
+            let mut j = row_start;
             while j < fields.len()
                 && !fields[j].is_header
                 && (2..=44).contains(&fields[j].section_idx)
@@ -2415,20 +2433,42 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 block.push((j, &fields[j]));
                 j += 1;
             }
-            let mut port_row = 0u32;
             let mut k = 0usize;
             while k < block.len() && rendered < max_visible {
                 let (idx0, f0) = block[k];
                 if (2..=21).contains(&f0.section_idx) {
-                    // A port row: this cell plus the next 4 port cells
-                    port_row += 1;
+                    // A port row: this cell plus the next 4 port cells.
+                    // Port number comes from the section index, so it is correct
+                    // even when the window starts mid-table.
+                    let port_row = if f0.section_idx <= 11 {
+                        f0.section_idx as u32 - 1
+                    } else {
+                        f0.section_idx as u32 - 11
+                    };
                     let expanded = app.expanded_ports.contains(&port_row);
-                    let marker = if expanded { "▼" } else { "▶" };
-                    let port_label = format!("P{}{}", port_row, marker);
-                    let mut spans = vec![Span::styled(
-                        format!("  {:<6}", port_label),
-                        Style::default().fg(app.theme.fg()),
-                    )];
+                    let marker = if expanded { "▾" } else { "▸" };
+                    // The selection arrow lives on the row label; the expand
+                    // marker follows the port number. Cursor column still
+                    // highlights its cell.
+                    let row_selected = block[k..(k + PORT_TABLE_COLS.len()).min(block.len())]
+                        .iter()
+                        .any(|(idx, c)| {
+                            *idx == app.config_cursor && (2..=21).contains(&c.section_idx)
+                        });
+                    let arrow = if row_selected && !app.editing {
+                        "▶"
+                    } else {
+                        " "
+                    };
+                    let label_style = if row_selected {
+                        Style::default()
+                            .fg(app.theme.primary())
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(app.theme.fg())
+                    };
+                    let port_label = format!("{}P{} {}", arrow, port_row, marker);
+                    let mut spans = vec![Span::styled(format!(" {:<6}", port_label), label_style)];
                     for c in 0..PORT_TABLE_COLS.len() {
                         if let Some(&(idx, cell)) = block.get(k + c) {
                             if !(2..=21).contains(&cell.section_idx) {
@@ -3156,6 +3196,33 @@ mod tests {
     }
 
     #[test]
+    fn cursor_arrow_renders_on_selected_port_row() {
+        use ratatui::backend::TestBackend;
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        let fields = visible_config_fields(&app);
+        let first = fields
+            .iter()
+            .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
+            .unwrap();
+        // Select P2 (second row): first cell of port 2
+        app.config_cursor = first + PORT_TABLE_COLS.len();
+        let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol().to_string()))
+            .collect();
+        assert!(
+            text.contains("▶P2"),
+            "selection arrow on P2 row label: {}",
+            text
+        );
+        assert!(!text.contains("▶P1"), "P1 not selected");
+    }
+
+    #[test]
     fn port_row_nav_moves_by_row() {
         let mut sd = mock_switch_data();
         sd.refresh(2, true);
@@ -3268,6 +3335,20 @@ mod tests {
         assert!(text.contains("Ports"), "ports table header missing");
         assert!(text.contains("PVID"), "table column missing");
         assert!(text.contains("P10"), "port row missing");
+        // Column order: Status before Speed before Flow before PVID before Frame
+        let row_start = text.find("P1").expect("P1 row");
+        let row = &text[row_start..row_start + 120];
+        let pos = |s: &str| row.find(s).unwrap_or(usize::MAX);
+        assert!(
+            pos("Enabled") < pos("Auto") && pos("Auto") < pos("On"),
+            "columns misordered: {}",
+            row
+        );
+        assert!(
+            pos("On") < pos("All"),
+            "PVID/Frame must come after Flow: {}",
+            row
+        );
     }
 
     #[test]
