@@ -756,43 +756,30 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                             app.config_scroll = 0;
                             app.refresh_current();
                         }
-                        // Config pane navigation. Inside the ports table, Up/Down
-                        // move by port row (same column), Left/Right move by column.
+                        // Config pane: ↑/↓ move one visible line (a port row counts
+                        // as one line; its expanded sub-rows are lines too).
                         KeyCode::Up if app.active_pane == 2 && app.config_cursor > 0 => {
-                            let cur = config_field_at(&app, app.config_cursor);
-                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
-                                if let Some(t) = port_row_nav(&app, app.config_cursor, -1) {
-                                    app.config_cursor = t;
-                                }
-                            } else {
-                                app.config_cursor -= 1;
-                            }
+                            app.config_cursor -= 1;
                             if app.config_cursor < app.config_scroll {
                                 app.config_scroll = app.config_cursor;
                             }
                         }
                         KeyCode::Down if app.active_pane == 2 => {
-                            let cur = config_field_at(&app, app.config_cursor);
-                            if !cur.is_header && (2..=21).contains(&cur.section_idx) {
-                                if let Some(t) = port_row_nav(&app, app.config_cursor, 1) {
-                                    app.config_cursor = t;
-                                }
-                            } else {
-                                app.config_cursor += 1;
-                            }
+                            app.config_cursor += 1;
                             let field_count = config_field_count(&app);
                             if app.config_cursor >= field_count {
                                 app.config_cursor = field_count.saturating_sub(1);
                             }
                         }
-                        // In the Config pane, Left/Right move across port-table
-                        // columns; outside the table they switch switches (as before).
+                        // In the Config pane, ←/→ are column navigation inside a
+                        // port row only (→ at the last column expands the port,
+                        // ← at column 0 collapses it). Elsewhere in pane 2 they do
+                        // nothing; switch switching in pane 2 is [ and ].
                         KeyCode::Right if app.active_pane == 2 => {
                             let cur = config_field_at(&app, app.config_cursor);
                             if !cur.is_header && (2..=21).contains(&cur.section_idx) {
                                 if let Some(p) = port_of_label(&cur.label) {
                                     if app.expanded_ports.contains(&p) {
-                                        // already expanded: move one column right
                                         if let Some(t) = port_col_nav(&app, app.config_cursor, 1) {
                                             app.config_cursor = t;
                                         }
@@ -800,11 +787,6 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                         app.expanded_ports.insert(p);
                                     }
                                 }
-                            } else if app.switches.len() > 1 {
-                                app.current_switch = (app.current_switch + 1) % app.switches.len();
-                                app.config_cursor = 0;
-                                app.config_scroll = 0;
-                                app.refresh_current();
                             }
                         }
                         KeyCode::Left if app.active_pane == 2 => {
@@ -812,7 +794,6 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                             if !cur.is_header && (2..=21).contains(&cur.section_idx) {
                                 if let Some(p) = port_of_label(&cur.label) {
                                     if app.expanded_ports.contains(&p) {
-                                        // collapse on Left at column 0, else move left
                                         if port_col_of(&app, app.config_cursor) == 0 {
                                             app.expanded_ports.remove(&p);
                                         } else if let Some(t) =
@@ -822,16 +803,23 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                         }
                                     }
                                 }
-                            } else if app.switches.len() > 1 {
-                                app.current_switch = if app.current_switch == 0 {
-                                    app.switches.len() - 1
-                                } else {
-                                    app.current_switch - 1
-                                };
-                                app.config_cursor = 0;
-                                app.config_scroll = 0;
-                                app.refresh_current();
                             }
+                        }
+                        KeyCode::Char(']') if app.active_pane == 2 && app.switches.len() > 1 => {
+                            app.current_switch = (app.current_switch + 1) % app.switches.len();
+                            app.config_cursor = 0;
+                            app.config_scroll = 0;
+                            app.refresh_current();
+                        }
+                        KeyCode::Char('[') if app.active_pane == 2 && app.switches.len() > 1 => {
+                            app.current_switch = if app.current_switch == 0 {
+                                app.switches.len() - 1
+                            } else {
+                                app.current_switch - 1
+                            };
+                            app.config_cursor = 0;
+                            app.config_scroll = 0;
+                            app.refresh_current();
                         }
                         // Port pane navigation
                         KeyCode::Up if app.active_pane == 0 => {
@@ -2123,28 +2111,6 @@ fn port_col_of(app: &TuiApp, idx: usize) -> usize {
     port_pos(app, idx).map(|(_, c)| c).unwrap_or(0)
 }
 
-/// Move to the same column of the previous/next port row.
-fn port_row_nav(app: &TuiApp, idx: usize, delta: isize) -> Option<usize> {
-    let (port, _col) = port_pos(app, idx)?;
-    let target_port = (port as isize + delta).max(0) as usize;
-    let fields = visible_config_fields(app);
-    let mut port = 0usize;
-    let mut col = 0usize;
-    for (i, f) in fields.iter().enumerate() {
-        if !f.is_header && (2..=21).contains(&f.section_idx) {
-            if port == target_port && col == col.min(PORT_TABLE_COLS.len() - 1) {
-                return Some(i);
-            }
-            col += 1;
-            if col == PORT_TABLE_COLS.len() {
-                col = 0;
-                port += 1;
-            }
-        }
-    }
-    None
-}
-
 /// Move one column left/right within the current port row.
 fn port_col_nav(app: &TuiApp, idx: usize, delta: isize) -> Option<usize> {
     let (cur_port, col) = port_pos(app, idx)?;
@@ -2346,7 +2312,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let keys = if app.filter_mode {
         "FILTER: type to filter, Enter/Esc=done  |  ↑↓=navigate  Enter=edit/expand  a=apply  s=save  Tab=pane  ←→=switch  q=quit"
     } else {
-        "Keys: ↑↓=row  ←→=column/expand (ports)  Enter=expand/edit  /=filter  a=apply  s=save  Tab=next pane  t=theme  q=quit"
+        "Keys: ↑↓=line  ←→=column in port row  Enter=expand/edit  [/]=switch  /=filter  a=apply  s=save  Tab=pane  t=theme  q=quit"
     };
     lines.push(Line::from(vec![Span::styled(
         keys,
@@ -3223,7 +3189,7 @@ mod tests {
     }
 
     #[test]
-    fn port_row_nav_moves_by_row() {
+    fn port_col_nav_moves_within_row() {
         let mut sd = mock_switch_data();
         sd.refresh(2, true);
         let app = bare_app(sd);
@@ -3232,18 +3198,17 @@ mod tests {
             .iter()
             .position(|f| !f.is_header && (2..=21).contains(&f.section_idx))
             .unwrap();
-        // Down from P1 col0 should land on P2 col0 (5 cells later)
-        let down = port_row_nav(&app, first, 1).expect("row down exists");
-        assert_eq!(down, first + PORT_TABLE_COLS.len());
-        // Up from there returns to first
-        assert_eq!(port_row_nav(&app, down, -1), Some(first));
-        // Column nav within a row
+        // Column nav within P1's row
         assert_eq!(port_col_nav(&app, first, 1), Some(first + 1));
         assert_eq!(
             port_col_nav(&app, first, -1),
             Some(first),
             "clamps at col 0"
         );
+        // P2 col0 is 5 cells later; col nav from there stays inside P2
+        let p2 = first + PORT_TABLE_COLS.len();
+        assert_eq!(port_col_nav(&app, p2, 1), Some(p2 + 1));
+        assert_eq!(port_col_nav(&app, p2, -1), Some(p2));
     }
 
     #[test]
