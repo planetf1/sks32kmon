@@ -862,6 +862,12 @@ fn make_default_port_settings() -> PortSettingsResponse {
         spd_duplex_actual: "Link Down".to_string(),
         flow_ctrl_cfg: "On".to_string(),
         flow_ctrl_actual: "On".to_string(),
+        // SFP+ ports 9/10 carry Combo / Is_extPhy in the raw payload
+        raw: if id >= 9 {
+            serde_json::json!({"Combo": "1", "Is_extPhy": "0"})
+        } else {
+            serde_json::json!({})
+        },
     };
     PortSettingsResponse {
         port_num: "10".to_string(),

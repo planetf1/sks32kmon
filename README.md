@@ -258,15 +258,19 @@ Keys: `q` to quit, `r` to refresh now, `t` to toggle the dark/light theme,
 `Tab` to cycle panes (Ports → MAC → Config), `[`/`]` to switch between
 configured switches (in Ports/MAC panes `←`/`→` also switch), `+`/`-` to
 adjust the refresh rate (3–60 s, default 10 s), `↑`/`↓` to move line by line,
-`m` in the MAC pane toggles the dynamic/static MAC table, `Enter` to
-expand/collapse a section or port row or edit a leaf field in the Config pane.
+`m` in the Ports split view toggles the right-hand mini-pane between the
+dynamic and static MAC tables (the full MAC pane always shows both side by
+side), `Enter` to expand/collapse a section or port row or edit a leaf field
+in the Config pane.
 
 Config pane: a pure tree. Section headers collapse with `Enter` (▼/▶).
 Everything port-related lives under one **── Ports ──** node: each port is a
 single row (`P3 ▸`) with an inline summary (Status · Speed · Flow · PVID ·
-Frame); `Enter` on a port row expands it into its editable sub-fields
-(Status, Speed, Flow, PVID, Frame, the four storm-control rates, trunk
-type/group), indented beneath the row. The STP section has global State and
+Frame); `Enter` on a port row expands it into its sub-fields, indented
+beneath the row: editable Status / Speed / Flow / PVID / Frame, the four
+storm-control rates, and trunk type / group / priority / LACP timeout, plus
+read-only live state (negotiated link speed, EEE, SFP+ Combo/ExtPhy on ports
+9/10) and the raw packet counters (Tx/Rx good/bad from `port_statistics.json`). The STP section has global State and
 Mode plus one expandable row per port (`P3 ▸` → Edge / Cost / Status, with
 Status read-only). The Loop Protection section also shows a read-only
 **Violations** line (which ports loop-detected), and the Management section
@@ -452,6 +456,14 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 | Issue | Impact | Mitigation |
 |---|---|---|
 | **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
+
+Fixed in 0.1.17: full display coverage of port data — the TUI port rows now
+expose read-only link speed, EEE, SFP+ extras (ports 9/10) and all packet
+counters, and trunk priority / LACP timeout are shown and editable
+(`set trunk --priority/--lacp-timeout`; wire keys fixed to
+`portPriorityId_<n>`/`lacpTimeoutId_<n>`). The MAC pane now shows the dynamic
+and static tables side by side, so it no longer just duplicates the Ports
+split view (`m` toggles the mini-pane there).
 
 Fixed in 0.1.16: per-port STP settings are now editable — `set stp --port N
 --edge on|off` / `--cost <u32>` / `--mode stp|rstp` in the CLI, and expandable

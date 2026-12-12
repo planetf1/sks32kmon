@@ -307,6 +307,12 @@ pub enum SetCommand {
         /// Aggregation group index (0-15)
         #[arg(long)]
         group: Option<u32>,
+        /// Port priority (1-255, default 128)
+        #[arg(long)]
+        priority: Option<u32>,
+        /// LACP timeout (0 = long, 1 = short)
+        #[arg(long)]
+        lacp_timeout: Option<u32>,
     },
     /// Configure loop protection
     LoopProtection {
@@ -571,7 +577,17 @@ fn run_command_on(
                 port,
                 trunk_type,
                 group,
-            } => cmd_trunk_set(client, json, *port, trunk_type.as_deref(), *group),
+                priority,
+                lacp_timeout,
+            } => cmd_trunk_set(
+                client,
+                json,
+                *port,
+                trunk_type.as_deref(),
+                *group,
+                *priority,
+                *lacp_timeout,
+            ),
             SetCommand::LoopProtection {
                 enable,
                 interval,
@@ -980,12 +996,15 @@ fn cmd_trunk(client: &ApiClient, json: bool) -> Result<()> {
 
     let raw = &trunk.raw;
     println!(
-        " {} {} {}",
+        " {} {} {} {} {} {}",
         pad_str("Port", 7),
         pad_str("Type", 12),
         pad_str("Group", 12),
+        pad_str("Priority", 10),
+        pad_str("LACP To", 10),
+        pad_str("State", 8),
     );
-    println!("{}", "─".repeat(60));
+    println!("{}", "─".repeat(70));
 
     for port_id in 1..=trunk.port_num {
         let type_key = format!("Port_{}", port_id);
@@ -999,6 +1018,16 @@ fn cmd_trunk(client: &ApiClient, json: bool) -> Result<()> {
             .unwrap_or(0);
         let group = raw.get(&grp_key).and_then(|v| v.as_u64()).unwrap_or(0);
         let state = raw.get(&state_key).and_then(|v| v.as_u64()).unwrap_or(0);
+        let prio = raw
+            .get(&type_key)
+            .and_then(|v| v.get(format!("portPriorityId_{}", port_id)))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(128);
+        let lto = raw
+            .get(&type_key)
+            .and_then(|v| v.get(format!("lacpTimeoutId_{}", port_id)))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
 
         let type_str = match ptype {
             0 => pad_str("Static", 12),
@@ -1012,8 +1041,22 @@ fn cmd_trunk(client: &ApiClient, json: bool) -> Result<()> {
             pad_str(format!("Group {}", group), 12).green().to_string()
         };
 
+        let state_str = if state == 1 {
+            pad_str("Active", 8).green().to_string()
+        } else {
+            pad_str("─", 8).dimmed().to_string()
+        };
+
         let port_str = pad_str(format!("Port {}", port_id), 7).bold().to_string();
-        println!(" {} {} {}", port_str, type_str, group_str);
+        println!(
+            " {} {} {} {} {} {}",
+            port_str,
+            type_str,
+            group_str,
+            pad_str(prio.to_string(), 10),
+            pad_str(if lto == 1 { "short" } else { "long" }, 10),
+            state_str,
+        );
     }
 
     Ok(())
@@ -2159,6 +2202,8 @@ fn cmd_trunk_set(
     port: u32,
     trunk_type: Option<&str>,
     group: Option<u32>,
+    priority: Option<u32>,
+    lacp_timeout: Option<u32>,
 ) -> Result<()> {
     let mapped_type = trunk_type.map(|t| match t {
         "static" => 0u32,
@@ -2169,12 +2214,29 @@ fn cmd_trunk_set(
 
     let state = mapped_type.map(|t| if t == 2 { 0u32 } else { 1u32 });
 
+    // Preserve priority/timeout from live config when not explicitly given
+    let cur = client.get_trunk_config().ok();
+    let cur_get = |key: &str| -> Option<u32> {
+        cur.as_ref()
+            .and_then(|t| t.raw.get(format!("Port_{}", port)))
+            .and_then(|p| p.get(key))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32)
+    };
     let entry = TrunkPortEntry {
         port_id: port,
         port_type: mapped_type,
-        port_priority: None,
-        lacp_timeout: None,
-        group_index: group,
+        port_priority: Some(
+            priority
+                .or_else(|| cur_get(&format!("portPriorityId_{}", port)))
+                .unwrap_or(128),
+        ),
+        lacp_timeout: Some(
+            lacp_timeout
+                .or_else(|| cur_get(&format!("lacpTimeoutId_{}", port)))
+                .unwrap_or(0),
+        ),
+        group_index: group.or_else(|| cur_get(&format!("Port_{}_grpInd", port))),
         state,
     };
 

@@ -243,8 +243,12 @@ impl SwitchData {
 
             // 3. Dynamic MAC table: fetch when in Ports (pane 0 has split view) or MAC (pane 1),
             //    but no more often than MAC_REFRESH_INTERVAL (heavy ASIC dump on the switch)
-            if !transport_down && active_pane == 1 {
-                // Static MAC table is only needed in the MAC pane
+            // Static MAC table: fetched every refresh in the MAC pane, and in
+            // the split Ports view only until first load (so the `m` toggle
+            // has data without adding a per-tick request there).
+            let need_static =
+                active_pane == 1 || (active_pane == 0 && self.static_mac_entries.is_none());
+            if !transport_down && need_static {
                 match self.client.get_static_mac_entries() {
                     Ok(entries) => {
                         self.static_mac_entries = Some(entries);
@@ -895,8 +899,9 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                         KeyCode::Down if app.active_pane == 1 => {
                             app.scroll_offset_mac += 1;
                         }
-                        // MAC pane: toggle dynamic/static table
-                        KeyCode::Char('m') if app.active_pane == 1 => {
+                        // In the Ports split view, m toggles the right-hand
+                        // MAC mini-pane between dynamic and static tables
+                        KeyCode::Char('m') if app.active_pane != 2 => {
                             app.mac_mode = match app.mac_mode {
                                 MacMode::Dynamic => MacMode::Static,
                                 MacMode::Static => MacMode::Dynamic,
@@ -945,8 +950,8 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                 } else {
                                     app.expanded_stp.insert(p);
                                 }
-                            } else if field.field_idx == READ_ONLY_FIELD {
-                                // Read-only status line (e.g. loop violations): no edit
+                            } else if field.field_idx == READ_ONLY_FIELD || field.field_idx >= 400 {
+                                // Read-only line (loop violations, counters, link/EEE): no edit
                             } else {
                                 app.editing = true;
                                 app.edit_buffer = field.value.clone();
@@ -1189,12 +1194,15 @@ fn render_body(f: &mut Frame, app: &TuiApp, area: Rect) {
         // Full-width config/edit pane
         render_config_pane(f, app, area);
     } else if app.active_pane == 1 {
-        // MAC-only pane
+        // MAC pane: dynamic and static tables side by side, full width —
+        // this is what makes the standalone pane worth having over the
+        // right-hand split in the Ports view (where `m` toggles them).
         let chunks = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(100)])
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
             .split(area);
-        render_mac_pane(f, app, chunks[0]);
+        render_mac_pane(f, app, chunks[0], MacMode::Dynamic, false);
+        render_mac_pane(f, app, chunks[1], MacMode::Static, false);
     } else {
         // Split port + MAC panes (default)
         let constraints = [Constraint::Percentage(55), Constraint::Percentage(45)];
@@ -1203,7 +1211,7 @@ fn render_body(f: &mut Frame, app: &TuiApp, area: Rect) {
             .constraints(constraints)
             .split(area);
         render_port_pane(f, app, chunks[0]);
-        render_mac_pane(f, app, chunks[1]);
+        render_mac_pane(f, app, chunks[1], app.mac_mode, true);
     }
 }
 
@@ -1600,11 +1608,11 @@ fn render_sparklines(f: &mut Frame, app: &TuiApp, area: Rect) {
 // MAC pane
 // ---------------------------------------------------------------------------
 
-fn render_mac_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
+fn render_mac_pane(f: &mut Frame, app: &TuiApp, area: Rect, mode: MacMode, show_hint: bool) {
     let border_style = Style::default().fg(app.theme.border(app.active_pane == 1));
 
     let current = app.current();
-    match app.mac_mode {
+    match mode {
         MacMode::Dynamic => {
             let entries = match &current.mac_entries {
                 Some(e) => e,
@@ -1679,9 +1687,10 @@ fn render_mac_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Block::default()
                     .borders(Borders::ALL)
                     .title(format!(
-                        " MAC Table ({})  churn: {}  [m=static] ",
+                        " MAC Table ({})  churn: {}{}",
                         entries.len(),
-                        current.mac_churn
+                        current.mac_churn,
+                        if show_hint { "  [m=static]" } else { "" }
                     ))
                     .border_style(border_style),
             );
@@ -1752,8 +1761,9 @@ fn render_mac_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                 Block::default()
                     .borders(Borders::ALL)
                     .title(format!(
-                        " Static MAC Table ({})  [m=dynamic] ",
-                        entries.len()
+                        " Static MAC Table ({}){}",
+                        entries.len(),
+                        if show_hint { "  [m=dynamic]" } else { "" }
                     ))
                     .border_style(border_style),
             );
@@ -1901,6 +1911,81 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     section_idx: s,
                     field_idx: 3,
                 });
+                // Read-only live state (field_idx >= 400 = read-only):
+                // negotiated link speed, EEE status, SFP+ extras (ports 9/10)
+                fields.push(ConfigField {
+                    label: "  Link".into(),
+                    value: p.spd_duplex_actual.clone(),
+                    is_header: false,
+                    section_idx: s,
+                    field_idx: 400,
+                });
+                let eee = match p.eee_status.as_str() {
+                    "eee_active" => "Active",
+                    "eee_inactive" => "Inactive",
+                    other => other,
+                };
+                fields.push(ConfigField {
+                    label: "  EEE".into(),
+                    value: eee.to_string(),
+                    is_header: false,
+                    section_idx: s,
+                    field_idx: 401,
+                });
+                if port_id >= 9 {
+                    // SFP+ ports carry extra fields in the raw JSON
+                    let combo = p
+                        .raw
+                        .get("Combo")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let ext = p
+                        .raw
+                        .get("Is_extPhy")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    fields.push(ConfigField {
+                        label: "  SFP+ Combo/ExtPhy".into(),
+                        value: format!("{}/{}", combo, ext),
+                        is_header: false,
+                        section_idx: s,
+                        field_idx: 406,
+                    });
+                }
+                // Read-only packet counters from port_statistics.json
+                let stats = current.port_stats.as_ref().and_then(|st| {
+                    st.ports()
+                        .iter()
+                        .find(|x| x.port_id == port_id.to_string())
+                        .cloned()
+                });
+                let cnt = |idx: usize, name: &str| -> ConfigField {
+                    let v = stats
+                        .as_ref()
+                        .map(|st| {
+                            [
+                                &st.tx_good_pkt,
+                                &st.tx_bad_pkt,
+                                &st.rx_good_pkt,
+                                &st.rx_bad_pkt,
+                            ][idx]
+                                .clone()
+                        })
+                        .unwrap_or_else(|| "?".into());
+                    ConfigField {
+                        label: name.into(),
+                        value: v,
+                        is_header: false,
+                        section_idx: s,
+                        field_idx: 402 + idx,
+                    }
+                };
+                fields.push(cnt(0, "  Tx Good"));
+                fields.push(cnt(1, "  Tx Bad"));
+                fields.push(cnt(2, "  Rx Good"));
+                fields.push(cnt(3, "  Rx Bad"));
             }
         }
         s += 1;
@@ -2185,6 +2270,30 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 section_idx: s,
                 field_idx: 2,
             });
+            let prio_val = raw
+                .get(&port_key)
+                .and_then(|v| v.get(format!("portPriorityId_{}", port_id)))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(128);
+            let timeout_val = raw
+                .get(&port_key)
+                .and_then(|v| v.get(format!("lacpTimeoutId_{}", port_id)))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            fields.push(ConfigField {
+                label: "  Priority".into(),
+                value: prio_val.to_string(),
+                is_header: false,
+                section_idx: s,
+                field_idx: 3,
+            });
+            fields.push(ConfigField {
+                label: "  LACP Timeout".into(),
+                value: timeout_val.to_string(),
+                is_header: false,
+                section_idx: s,
+                field_idx: 4,
+            });
         }
         s += 1;
     }
@@ -2370,7 +2479,7 @@ const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
 
 /// Sub-fields shown when a port row is expanded: (label, section base, field
 /// index). Section base + port - 1 gives the concrete section.
-const PORT_SUBFIELDS: [(&str, usize, usize); 11] = [
+const PORT_SUBFIELDS: [(&str, usize, usize); 20] = [
     ("Status", 2, 1),
     ("Speed", 2, 2),
     ("Flow", 2, 3),
@@ -2382,6 +2491,16 @@ const PORT_SUBFIELDS: [(&str, usize, usize); 11] = [
     ("Storm Unmcast", 24, 4),
     ("Trunk Type", 35, 1),
     ("Trunk Group", 35, 2),
+    ("Trunk Priority", 35, 3),
+    ("Trunk LACP Timeout", 35, 4),
+    // Read-only live state / counters (field_idx >= 400 never editable)
+    ("Link", 2, 400),
+    ("EEE", 2, 401),
+    ("Tx Good", 2, 402),
+    ("Tx Bad", 2, 403),
+    ("Rx Good", 2, 404),
+    ("Rx Bad", 2, 405),
+    ("SFP+ Combo/ExtPhy", 2, 406),
 ];
 
 /// Apply collapse + filter to the flat field list.
@@ -2485,13 +2604,20 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                             });
                             let mut c = match found {
                                 Some(cell) => (*cell).clone(),
-                                None => ConfigField {
-                                    label: String::new(),
-                                    value: String::new(),
-                                    is_header: false,
-                                    section_idx: sidx,
-                                    field_idx: fidx,
-                                },
+                                None => {
+                                    // Read-only fields that don't exist for this
+                                    // port (e.g. SFP+ extras on ports 1-8): skip
+                                    if fidx >= 400 {
+                                        continue;
+                                    }
+                                    ConfigField {
+                                        label: String::new(),
+                                        value: String::new(),
+                                        is_header: false,
+                                        section_idx: sidx,
+                                        field_idx: fidx,
+                                    }
+                                }
                             };
                             c.label = format!("  P{} {}", port, attr);
                             if !f.is_empty()
@@ -2742,7 +2868,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
 /// Apply the value in `edit_buffer` to the field at `config_cursor`.
 fn apply_config_field(app: &mut TuiApp) -> Result<()> {
     let field = config_field_at(app, app.config_cursor);
-    if field.field_idx == READ_ONLY_FIELD {
+    if field.field_idx == READ_ONLY_FIELD || field.field_idx >= 400 {
         return Ok(());
     }
     let val = app.edit_buffer.trim().to_string();
@@ -3001,7 +3127,7 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         };
         client.set_port_mirror(&req)?;
     } else if (35..=44).contains(&s) {
-        // Trunk (per port)
+        // Trunk (per port): 1=type 2=group 3=priority 4=lacp timeout
         let port_id = (s - 34) as u32;
         let val_lower = val.to_lowercase();
         let trunk_type: u32 = if val_lower.contains("lacp") {
@@ -3012,21 +3138,55 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             2
         };
         let group: u32 = val.parse().unwrap_or(0);
+        let prio: u32 = val.parse().unwrap_or(128);
+        let timeout: u32 = val.parse().unwrap_or(0);
+        // Preserve the other fields' current values from the live config
+        let cur = client.get_trunk_config().ok();
+        let cur_raw = cur.as_ref().map(|t| t.raw.clone());
+        let get_num = |key: &str| -> u32 {
+            cur_raw
+                .as_ref()
+                .and_then(|r| r.get(format!("Port_{}", port_id)))
+                .and_then(|p| p.get(key))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32
+        };
+        let cur_type = get_num(&format!("portTypeId_{}", port_id));
         let entry = TrunkPortEntry {
             port_id,
             port_type: if field.field_idx == 1 {
                 Some(trunk_type)
             } else {
-                None
+                Some(cur_type)
             },
-            port_priority: Some(128),
-            lacp_timeout: Some(0),
-            group_index: if field.field_idx == 2 {
-                Some(group)
+            port_priority: Some(if field.field_idx == 3 {
+                prio.clamp(1, 255)
             } else {
-                None
-            },
-            state: Some(if trunk_type == 2 { 0 } else { 1 }),
+                get_num(&format!("portPriorityId_{}", port_id)).clamp(1, 255)
+            }),
+            lacp_timeout: Some(if field.field_idx == 4 {
+                timeout
+            } else {
+                get_num(&format!("lacpTimeoutId_{}", port_id))
+            }),
+            group_index: Some(if field.field_idx == 2 {
+                group
+            } else {
+                cur_raw
+                    .as_ref()
+                    .and_then(|r| r.get(format!("Port_{}_grpInd", port_id)))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32
+            }),
+            state: Some(if field.field_idx == 1 {
+                if trunk_type == 2 {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                get_num(&format!("Port_{}_state", port_id))
+            }),
         };
         let mut req = TrunkConfigRequest {
             port_num: 10,
@@ -3495,12 +3655,12 @@ mod tests {
     }
 
     #[test]
-    fn static_mac_toggle_renders_static_table() {
+    fn static_mac_toggle_renders_static_table_in_split_view() {
         use ratatui::backend::TestBackend;
         let mut sd = mock_switch_data();
         sd.refresh(1, true); // MAC pane: also fetches the static table
         let mut app = bare_app(sd);
-        app.active_pane = 1;
+        app.active_pane = 0; // split view; m toggles the right mini-pane
         app.mac_mode = MacMode::Static;
         let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
@@ -3513,6 +3673,77 @@ mod tests {
         );
         // dynamic-only columns must not appear in static mode
         assert!(!text.contains("churn:"), "no churn counter in static mode");
+    }
+
+    #[test]
+    fn mac_pane_shows_dynamic_and_static_side_by_side() {
+        use ratatui::backend::TestBackend;
+        let mut sd = mock_switch_data();
+        sd.refresh(1, true);
+        let mut app = bare_app(sd);
+        app.active_pane = 1;
+        let mut terminal = Terminal::new(TestBackend::new(150, 30)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("MAC Table ("), "dynamic table: {}", text);
+        assert!(
+            text.contains("Static MAC Table ("),
+            "static table: {}",
+            text
+        );
+        assert!(text.contains("00:00:00:00:00:01"), "static entry visible");
+        assert!(text.contains("AA:BB:CC:DD:EE:01"), "dynamic entry visible");
+    }
+
+    #[test]
+    fn port_expansion_shows_readonly_counters_and_link() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.expanded_ports.insert(1);
+        let fields = visible_config_fields(&app);
+        let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
+        for l in [
+            "  P1 Link",
+            "  P1 EEE",
+            "  P1 Tx Good",
+            "  P1 Tx Bad",
+            "  P1 Rx Good",
+            "  P1 Rx Bad",
+        ] {
+            assert!(labels.contains(&l), "missing {}: {:?}", l, labels);
+        }
+        let tx = fields.iter().find(|f| f.label == "  P1 Tx Good").unwrap();
+        assert!(tx.field_idx >= 400, "counters are read-only");
+        // SFP+ extras only on ports 9/10
+        app.expanded_ports.insert(9);
+        let fields = visible_config_fields(&app);
+        assert!(fields.iter().any(|f| f.label == "  P9 SFP+ Combo/ExtPhy"));
+        assert!(!fields.iter().any(|f| f.label == "  P1 SFP+ Combo/ExtPhy"));
+    }
+
+    #[test]
+    fn trunk_priority_apply_preserves_other_fields() {
+        let mut sd = mock_switch_data();
+        sd.refresh(2, true);
+        let mut app = bare_app(sd);
+        app.expanded_ports.insert(2);
+        let fields = visible_config_fields(&app);
+        let idx = fields
+            .iter()
+            .position(|f| f.label == "  P2 Trunk Priority")
+            .unwrap();
+        app.config_cursor = idx;
+        app.edit_buffer = "64".to_string();
+        apply_config_field(&mut app).expect("priority apply ok");
+        let log = app.switches[0].client.write_log();
+        let last = log.last().expect("write logged");
+        assert!(
+            last.payload.contains("portPriorityId_2"),
+            "payload: {}",
+            last.payload
+        );
+        assert!(last.payload.contains(":64"), "payload: {}", last.payload);
     }
 
     #[test]
@@ -3715,6 +3946,7 @@ mod tests {
         app.active_pane = 0;
         shot("06_pane_ports", &app, 150, 40);
         app.active_pane = 1;
+        app.switches[0].refresh(1, true); // MAC pane fetches the static table
         shot("07_pane_mac", &app, 150, 40);
         app.active_pane = 2;
         app.config_cursor = 0;
@@ -3725,13 +3957,28 @@ mod tests {
         app2.collapsed.insert(2); // collapse the Ports node entirely
         shot("08_config_ports_collapsed", &app2, 150, 40);
 
-        // Static MAC table in the MAC pane
+        // Split view with the right mini-pane toggled to the static MAC table
         let mut sd3 = mock_switch_data();
+        sd3.refresh(0, true);
         sd3.refresh(1, true);
         let mut app3 = bare_app(sd3);
-        app3.active_pane = 1;
+        app3.active_pane = 0;
         app3.mac_mode = MacMode::Static;
-        shot("09_pane_static_mac", &app3, 150, 40);
+        shot("09_split_static_mac", &app3, 150, 40);
+
+        // Expanded port with read-only counters / link / EEE sub-fields
+        let mut sd7 = mock_switch_data();
+        sd7.refresh(2, true);
+        let mut app7 = bare_app(sd7);
+        app7.active_pane = 2;
+        app7.expanded_ports.insert(1);
+        let fields7 = visible_config_fields(&app7);
+        app7.config_cursor = fields7
+            .iter()
+            .position(|f| f.label.contains("Ports"))
+            .unwrap_or(0)
+            + 1;
+        shot("13_config_port1_expanded_counters", &app7, 150, 40);
 
         // Loop Protection + Management sections (with violations + reboot)
         let mut sd4 = mock_switch_data();

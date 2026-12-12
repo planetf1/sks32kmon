@@ -540,10 +540,10 @@ impl Serialize for TrunkPortEntry {
             map.serialize_entry(&format!("portTypeId_{}", self.port_id), &v)?;
         }
         if let Some(v) = self.port_priority {
-            map.serialize_entry("port_priority", &v)?;
+            map.serialize_entry(&format!("portPriorityId_{}", self.port_id), &v)?;
         }
         if let Some(v) = self.lacp_timeout {
-            map.serialize_entry("lacp_timeout", &v)?;
+            map.serialize_entry(&format!("lacpTimeoutId_{}", self.port_id), &v)?;
         }
         if let Some(v) = self.group_index {
             map.serialize_entry(&format!("Port_{}_grpInd", self.port_id), &v)?;

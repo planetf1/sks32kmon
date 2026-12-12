@@ -52,6 +52,9 @@ pub struct PortCfg {
     pub flow_ctrl_cfg: String,
     #[serde(rename = "Flow_Ctrl_Actual")]
     pub flow_ctrl_actual: String,
+    /// Extra fields present on SFP+ ports 9/10 (Combo, Is_extPhy), if any
+    #[serde(flatten)]
+    pub raw: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
