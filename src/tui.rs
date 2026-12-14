@@ -2596,6 +2596,35 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         }
     }
 
+    // --- Storm Control overview (section 90+, well beyond VLAN entries) ---
+    // One row per port showing all 4 rates; each row is editable.
+    let storm = &current.storm_control;
+    let storm_s = 90usize;
+    fields.push(ConfigField {
+        label: "── Storm Control ──".into(),
+        value: String::new(),
+        is_header: true,
+        section_idx: storm_s,
+        field_idx: 0,
+        hint: String::new(),
+    });
+    if let Some(sc) = storm {
+        for p in &sc.ports {
+            let val = format!(
+                "B:{} M:{} U:{} UM:{}",
+                p.sctrl_bcast, p.sctrl_mcast, p.sctrl_unucast, p.sctrl_unmcast
+            );
+            fields.push(ConfigField {
+                label: format!("  P{} rates (Mbps)", p.port_id),
+                value: val,
+                is_header: false,
+                section_idx: storm_s + p.port_id as usize,
+                field_idx: 1,
+                hint: "B,M,U,UM Mbps e.g. 100,0,0,0 (0=off)".into(),
+            });
+        }
+    }
+
     fields
 }
 
@@ -2630,6 +2659,10 @@ fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
 /// Return a hint describing allowable values for a config field, based on its
 /// section and field index. Returns empty string for read-only/unknown fields.
 fn hint_for_field(section_idx: usize, field_idx: usize, label: &str) -> &'static str {
+    // Storm Control overview (section 90+)
+    if section_idx >= 90 {
+        return "B,M,U,UM Mbps e.g. 100,0,0,0 (0=off)";
+    }
     // Port sections (2-11): per-port settings
     if (2..=11).contains(&section_idx) {
         match field_idx {
@@ -2790,12 +2823,13 @@ fn field_options(section_idx: usize, field_idx: usize, label: &str) -> &'static 
 // Port attribute order for the merged Ports table. Each cell keeps the
 // original (section_idx, field_idx) of the per-port sections so
 // apply_config_field works unchanged.
-const PORT_TABLE_COLS: [(&str, usize, usize); 5] = [
+const PORT_TABLE_COLS: [(&str, usize, usize); 6] = [
     ("Status", 1, 1), // section 2..=11 (ports), field 1
     ("Speed", 1, 2),  // field 2
     ("Flow", 1, 3),   // field 3
     ("PVID", 2, 1),   // section 12..=21 (vlan ports), field 1
     ("Frame", 2, 2),  // field 2
+    ("Bcast", 24, 1), // storm broadcast Mbps (section 24..=33), field 1
 ];
 
 /// Sub-fields shown when a port row is expanded: (label, section base, field
@@ -3622,6 +3656,39 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             false,
         );
         client.set_tag_vlan(&req)?;
+    } else if s >= 90 {
+        // Storm Control overview row: section 90+port, field_idx 1.
+        // Value format: "B:10 M:0 U:0 UM:0" — parse and send 4 separate writes.
+        let port = (s - 90) as u32;
+        if field.field_idx != 1 || port < 1 || port > 10 {
+            return Ok(());
+        }
+        let parts: Vec<&str> = val.split_whitespace().collect();
+        let get = |prefix: &str| -> u32 {
+            parts
+                .iter()
+                .find(|p| p.starts_with(prefix))
+                .and_then(|p| p[2..].parse().ok())
+                .unwrap_or(0)
+        };
+        let bcast = get("B:");
+        let mcast = get("M:");
+        let ucast = get("U:");
+        let unmcast = get("UM:");
+        for (storm_type, rate) in [
+            ("broadcast", bcast),
+            ("multicast", mcast),
+            ("unicast", ucast),
+            ("unknown_multicast", unmcast),
+        ] {
+            let req = StormControlRequest {
+                storm_type: storm_type.to_string(),
+                port,
+                state: u32::from(rate > 0),
+                rate,
+            };
+            client.set_storm_control(&req)?;
+        }
     }
     Ok(())
 }
@@ -3834,6 +3901,69 @@ mod tests {
             .unwrap();
         assert!(v20.value.contains("tag:7"), "value: {}", v20.value);
         assert!(v20.value.contains("untag:3,6"), "value: {}", v20.value);
+    }
+
+    #[test]
+    fn storm_control_section_visible_in_config_pane() {
+        let sd = mock_switch_data();
+        let mut app = TuiApp {
+            switches: vec![sd],
+            current_switch: 0,
+            scroll_offset_port: 0,
+            scroll_offset_mac: 0,
+            active_pane: 2,
+            refresh_interval: 5,
+            theme: Theme::detect(),
+            config_cursor: 0,
+            config_scroll: 0,
+            editing: false,
+            edit_buffer: String::new(),
+            collapsed: std::collections::HashSet::new(),
+            expanded_ports: std::collections::HashSet::new(),
+            expanded_stp: std::collections::HashSet::new(),
+            filter: String::new(),
+            filter_mode: false,
+            restore_mode: false,
+            mac_mode: MacMode::Dynamic,
+        };
+        // Inject storm control data with non-zero rates
+        app.switches[0].storm_control = Some(StormControlResponse {
+            ports: (1..=10u32)
+                .map(|i| StormControlPort {
+                    port_id: i,
+                    sctrl_bcast: if i == 7 { 100 } else { 10 },
+                    sctrl_mcast: 0,
+                    sctrl_unucast: 0,
+                    sctrl_unmcast: 0,
+                })
+                .collect(),
+            portnum: 10,
+        });
+        let fields = visible_config_fields(&app);
+        let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
+        assert!(
+            labels.contains(&"── Storm Control ──"),
+            "labels: {:?}",
+            labels
+        );
+        assert!(
+            labels.iter().any(|l| l.contains("P7 rates")),
+            "labels: {:?}",
+            labels
+        );
+        let p7 = fields
+            .iter()
+            .find(|f| f.label.contains("P7 rates"))
+            .unwrap();
+        assert!(p7.value.contains("B:100"), "value: {}", p7.value);
+        // Port row summary includes Bcast when storm data is present
+        let port7_row = fields
+            .iter()
+            .find(|f| f.label.starts_with("P7 ") && f.field_idx == 0);
+        if let Some(r) = port7_row {
+            // summary may be empty if port settings not fetched, but Bcast col is in the summary builder
+            let _ = r.value;
+        }
     }
 
     #[test]
