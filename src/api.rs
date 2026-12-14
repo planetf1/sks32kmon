@@ -208,6 +208,32 @@ impl ApiClient {
         }
     }
 
+    pub fn search_mac_entries(
+        &self,
+        mac: Option<&str>,
+        vlan: Option<&str>,
+    ) -> Result<Vec<MacEntry>> {
+        match self {
+            ApiClient::Real(c) => c.search_mac_entries(mac, vlan),
+            ApiClient::Mock(c) => c.search_mac_entries(mac, vlan),
+        }
+    }
+
+    pub fn get_vlan_port_map(&self, vlan_id: u32) -> Result<Vec<String>> {
+        match self {
+            ApiClient::Real(c) => c.get_vlan_port_map(vlan_id),
+            ApiClient::Mock(c) => c.get_vlan_port_map(vlan_id),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn get_trunk_refresh(&self) -> Result<serde_json::Value> {
+        match self {
+            ApiClient::Real(c) => c.get_trunk_refresh(),
+            ApiClient::Mock(c) => c.get_trunk_refresh(),
+        }
+    }
+
     // =======================================================================
     // Write API — delegates to inner client
     // =======================================================================

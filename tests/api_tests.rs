@@ -767,7 +767,7 @@ mod cli_tests {
         let args = Args::try_parse_from(["sks3200", "--mock", "show", "mac"]).unwrap();
         assert!(args.mock);
         match args.command {
-            Command::Show(ShowCommand::Mac) => {}
+            Command::Show(ShowCommand::Mac { vlan: _, search: _ }) => {}
             _ => panic!("Expected Show Mac command"),
         }
     }

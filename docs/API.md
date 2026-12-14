@@ -359,6 +359,41 @@ Response format TBD (not yet captured).
 { "vlan_ids": ["1", "20"] }
 ```
 
+### 22. VLAN Port Map
+
+**`POST /update_port_id_list.json`** — body `{"vlan_id": "20"}`
+
+```json
+{ "port_map": ["3", "6", "7"] }
+```
+
+### 23. MAC Search
+
+**`GET /mac_search_dynamic_mac_entries.json?mac_search_txt=&vlan_search_txt=20`**
+
+SSE format (same `data:` lines as the full MAC table), filtered by query params.
+
+### 24. Trunk State Refresh
+
+**`GET /port_trunk_refresh.json`** — per-port LAG state only
+
+```json
+{ "PortNum": 10, "Port_1": {"Port_1_state": 1}, ... }
+```
+
+### 25. SFP+ Extended Port Settings
+
+**`POST /apply_ext_port_setting.json`** — for optical ports (9-10). Body:
+```json
+{
+  "port_sts": ["Enabled"],
+  "port_spd_duplex": ["Auto"],
+  "flow_ctrl": ["On"],
+  "mode": [0],
+  "port_list": ["9"]
+}
+```
+
 ---
 
 ## Write Endpoints (Phase 2 — Implemented)

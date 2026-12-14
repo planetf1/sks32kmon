@@ -143,10 +143,23 @@ pub enum ShowCommand {
         #[arg(short = 'i', long = "interval")]
         interval: Option<u64>,
     },
-    /// Dynamic MAC address table
-    Mac,
+    /// Dynamic MAC address table (optionally filtered by VLAN or MAC substring)
+    Mac {
+        /// Filter by VLAN ID
+        #[arg(long)]
+        vlan: Option<u32>,
+        /// Filter by MAC address substring
+        #[arg(long)]
+        search: Option<String>,
+    },
     /// Static MAC address table
     StaticMac,
+    /// Show ports that are members of a VLAN (update_port_id_list.json)
+    VlanPorts {
+        /// VLAN ID
+        #[arg(long)]
+        vlan: u32,
+    },
     /// Link aggregation / trunk status
     Trunk,
     /// VLAN configuration
@@ -536,8 +549,9 @@ fn run_command_on(
             ShowCommand::Statistics { watch, interval } => {
                 cmd_statistics(client, json, *watch, *interval)
             }
-            ShowCommand::Mac => cmd_mac(client, json),
+            ShowCommand::Mac { vlan, search } => cmd_mac(client, json, *vlan, search.as_deref()),
             ShowCommand::StaticMac => cmd_static_mac(client, json),
+            ShowCommand::VlanPorts { vlan } => cmd_vlan_ports(client, json, *vlan),
             ShowCommand::Trunk => cmd_trunk(client, json),
             ShowCommand::Vlan => cmd_vlan(client, json),
             ShowCommand::TagVlan => cmd_tag_vlan(client, json),
@@ -1004,18 +1018,29 @@ fn cmd_statistics(
     Ok(())
 }
 
-fn cmd_mac(client: &ApiClient, json: bool) -> Result<()> {
-    let entries = client.get_dynamic_mac_entries()?;
+fn cmd_mac(client: &ApiClient, json: bool, vlan: Option<u32>, search: Option<&str>) -> Result<()> {
+    let entries = if vlan.is_some() || search.is_some() {
+        client.search_mac_entries(search, vlan.as_ref().map(|v| v.to_string()).as_deref())?
+    } else {
+        client.get_dynamic_mac_entries()?
+    };
 
     if json {
         println!("{}", serde_json::to_string_pretty(&entries)?);
         return Ok(());
     }
 
+    let filter_desc = match (vlan, search) {
+        (Some(v), Some(s)) => format!(" (vlan={}, mac~{})", v, s),
+        (Some(v), None) => format!(" (vlan={})", v),
+        (None, Some(s)) => format!(" (mac~{})", s),
+        (None, None) => String::new(),
+    };
     println!(
-        " {}  {} entries",
+        " {}  {} entries{}",
         "DYNAMIC MAC TABLE".bold().white(),
-        entries.len().to_string().cyan()
+        entries.len().to_string().cyan(),
+        filter_desc
     );
     println!("{}", "╌".repeat(90));
     println!(
@@ -1590,11 +1615,15 @@ fn cmd_all(client: &ApiClient, json: bool) -> Result<()> {
     println!();
     cmd_statistics(client, json, false, None)?;
     println!();
-    cmd_mac(client, json)?;
+    cmd_mac(client, json, None, None)?;
+    println!();
+    cmd_static_mac(client, json)?;
     println!();
     cmd_vlan(client, json)?;
     println!();
     cmd_tag_vlan(client, json)?;
+    println!();
+    cmd_vlan_list(client, json)?;
     println!();
     cmd_network(client, json)?;
     println!();
@@ -1605,6 +1634,12 @@ fn cmd_all(client: &ApiClient, json: bool) -> Result<()> {
     cmd_trunk(client, json)?;
     println!();
     cmd_igmp(client, json)?;
+    println!();
+    cmd_igmp_querier(client, json)?;
+    println!();
+    cmd_igmp_router(client, json)?;
+    println!();
+    cmd_eee(client, json)?;
     println!();
     cmd_storm(client, json)?;
     println!();
@@ -2507,6 +2542,28 @@ fn cmd_vlan_list(client: &ApiClient, json: bool) -> Result<()> {
             })
             .unwrap_or_else(|| "(none)".to_string());
         println!(" {} {}", "VLAN IDs:".bold(), ids);
+    }
+    Ok(())
+}
+
+fn cmd_vlan_ports(client: &ApiClient, json: bool, vlan: u32) -> Result<()> {
+    let ports = client.get_vlan_port_map(vlan)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"vlan": vlan, "ports": ports}))?
+        );
+    } else {
+        let port_str = if ports.is_empty() {
+            "(none)".to_string()
+        } else {
+            ports
+                .iter()
+                .map(|p| format!("P{}", p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        println!(" {} VLAN {} ports: {}", "VLAN PORTS".bold(), vlan, port_str);
     }
     Ok(())
 }

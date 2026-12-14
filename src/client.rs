@@ -165,6 +165,56 @@ impl SwitchClient {
         parse_mac_entries(&raw)
     }
 
+    /// Search/filter dynamic MAC entries — `GET /mac_search_dynamic_mac_entries.json`
+    /// Uses SSE format (same `data:` lines as the full table). Query params:
+    /// `mac_search_txt` (MAC substring), `vlan_search_txt` (VLAN id).
+    pub fn search_mac_entries(
+        &self,
+        mac: Option<&str>,
+        vlan: Option<&str>,
+    ) -> Result<Vec<MacEntry>> {
+        let mut url = "mac_search_dynamic_mac_entries.json?".to_string();
+        if let Some(m) = mac {
+            url.push_str(&format!("mac_search_txt={}&", m));
+        }
+        if let Some(v) = vlan {
+            url.push_str(&format!("vlan_search_txt={}&", v));
+        }
+        let raw = self.get_raw(&url)?;
+        parse_mac_entries(&raw)
+    }
+
+    /// VLAN port map — `POST /update_port_id_list.json` with `{vlan_id}`.
+    /// Returns the list of port IDs that are members of the given VLAN.
+    pub fn get_vlan_port_map(&self, vlan_id: u32) -> Result<Vec<String>> {
+        self.pace();
+        let url = self.url("update_port_id_list.json");
+        let resp = self
+            .http
+            .post(&url)
+            .json(&serde_json::json!({"vlan_id": vlan_id.to_string()}))
+            .send()
+            .with_context(|| "POST update_port_id_list.json failed")?;
+        let body = resp.text().unwrap_or_default();
+        let val: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        Ok(val
+            .get("port_map")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Trunk port state refresh — `GET /port_trunk_refresh.json`.
+    /// Returns per-port LAG state (Port_N_state). Redundant with port_trunk_cfg.json
+    /// for full reads, but lighter for polling.
+    pub fn get_trunk_refresh(&self) -> Result<serde_json::Value> {
+        self.get_json("port_trunk_refresh.json")
+    }
+
     /// Static MAC Table — `GET /mac_get_static_mac_entries.json`
     pub fn get_static_mac_entries(&self) -> Result<Vec<StaticMacEntry>> {
         let raw = self.get_raw("mac_get_static_mac_entries.json")?;

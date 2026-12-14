@@ -352,6 +352,46 @@ impl MockSwitchClient {
         Ok(serde_json::json!({"vlan_ids": ["1"]}))
     }
 
+    pub fn search_mac_entries(
+        &self,
+        mac: Option<&str>,
+        vlan: Option<&str>,
+    ) -> Result<Vec<MacEntry>> {
+        self.check_session()?;
+        let all = self.get_dynamic_mac_entries()?;
+        Ok(all
+            .into_iter()
+            .filter(|e| {
+                mac.map(|m| e.mac_addr.to_lowercase().contains(&m.to_lowercase()))
+                    .unwrap_or(true)
+            })
+            .filter(|e| vlan.map(|v| e.vlan_id.to_string() == v).unwrap_or(true))
+            .collect())
+    }
+
+    pub fn get_vlan_port_map(&self, vlan_id: u32) -> Result<Vec<String>> {
+        self.check_session()?;
+        // Mock: VLAN 1 = all ports, others = empty
+        if vlan_id == 1 {
+            Ok((1..=10).map(|p| p.to_string()).collect())
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    pub fn get_trunk_refresh(&self) -> Result<serde_json::Value> {
+        self.check_session()?;
+        let mut map = serde_json::Map::new();
+        map.insert("PortNum".to_string(), serde_json::json!(10));
+        for i in 1..=10 {
+            map.insert(
+                format!("Port_{}", i),
+                serde_json::json!({format!("Port_{}_state", i): if i <= 8 { 1 } else { 0 }}),
+            );
+        }
+        Ok(serde_json::Value::Object(map))
+    }
+
     // -----------------------------------------------------------------------
     // Write API
     // -----------------------------------------------------------------------
