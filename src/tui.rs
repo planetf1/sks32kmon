@@ -3434,13 +3434,16 @@ mod tests {
         let e = db.entry_for(20).expect("VLAN 20 present after write");
         assert_eq!(e.tagged_ports(), "2,7,8");
         assert_eq!(e.untagged_ports(), "6");
-        // real wire field names are used
+        // confirmed wire format: updatedVlans wrapper, string vlan_id,
+        // 1-based port_states with leading 0
         let j = serde_json::to_value(&req).unwrap();
-        assert_eq!(j["vlan_id"], 20);
-        assert!(j.get("port_states").is_some());
-        assert_eq!(j["port_states"][1], 2, "port 2 tagged");
-        assert_eq!(j["port_states"][5], 1, "port 6 untagged");
-        assert_eq!(j["port_pvids"][5], 20, "port 6 pvid set to 20");
+        assert_eq!(j["updatedVlans"][0]["vlan_id"], "20");
+        let states = &j["updatedVlans"][0]["port_states"];
+        assert_eq!(states[0], 0, "leading zero");
+        assert_eq!(states[2], 2, "port 2 tagged");
+        assert_eq!(states[7], 2, "port 7 tagged");
+        assert_eq!(states[6], 1, "port 6 untagged");
+        assert_eq!(states[1], 0, "port 1 not a member");
     }
 
     #[test]

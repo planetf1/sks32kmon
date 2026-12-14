@@ -693,14 +693,17 @@ fn test_tag_vlan_request_serialize_real_wire_names() {
     use sks3200::write_models::TagVlanRequest;
     let req = TagVlanRequest::from_port_lists(20, Some("2,7,8"), Some("6"), None, 10, false);
     let v = serde_json::to_value(&req).unwrap();
-    assert_eq!(v["vlan_id"], 20);
-    assert_eq!(v["port_states"][1], 2, "port 2 tagged");
-    assert_eq!(v["port_states"][6], 2, "port 7 tagged");
-    assert_eq!(v["port_states"][7], 2, "port 8 tagged");
-    assert_eq!(v["port_states"][5], 1, "port 6 untagged");
-    assert_eq!(v["port_states"][0], 0, "port 1 not a member");
-    assert_eq!(v["port_pvids"][5], 20, "port 6 pvid set to vid");
-    assert!(v.get("Delete").is_none(), "Delete skipped when false");
+    // confirmed wire format: updatedVlans wrapper, string vlan_id,
+    // 1-based port_states with leading 0
+    assert_eq!(v["updatedVlans"][0]["vlan_id"], "20");
+    let states = &v["updatedVlans"][0]["port_states"];
+    assert_eq!(states[0], 0, "leading zero");
+    assert_eq!(states[2], 2, "port 2 tagged");
+    assert_eq!(states[7], 2, "port 7 tagged");
+    assert_eq!(states[8], 2, "port 8 tagged");
+    assert_eq!(states[6], 1, "port 6 untagged");
+    assert_eq!(states[1], 0, "port 1 not a member");
+    assert!(v["deletedVlans"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -708,8 +711,8 @@ fn test_tag_vlan_request_serialize_delete() {
     use sks3200::write_models::TagVlanRequest;
     let req = TagVlanRequest::from_port_lists(20, None, None, None, 10, true);
     let v = serde_json::to_value(&req).unwrap();
-    assert_eq!(v["Delete"], true);
-    assert_eq!(v["vlan_id"], 20);
+    assert_eq!(v["deletedVlans"][0], 20);
+    assert!(v["updatedVlans"].as_array().unwrap().is_empty());
 }
 
 #[test]

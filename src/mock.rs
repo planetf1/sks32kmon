@@ -438,16 +438,24 @@ impl MockSwitchClient {
             &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
         );
         let mut state = self.state.borrow_mut();
-        if request.delete {
-            state.tag_vlan.entries.retain(|e| e.vid != request.vid);
-        } else {
-            let entry = TagVlanEntry {
-                vid: request.vid,
-                vlan_name: request.vlan_name.clone().unwrap_or_default(),
-                port_states: request.port_states.clone().unwrap_or_default(),
-                port_pvids: request.port_pvids.clone().unwrap_or_default(),
+        for vid in &request.deleted_vlans {
+            state.tag_vlan.entries.retain(|e| e.vid != *vid);
+        }
+        for u in &request.updated_vlans {
+            let vid: u32 = u.vlan_id.parse().unwrap_or(0);
+            // wire format is 1-based with leading 0; store 0-indexed like the real GET
+            let stored: Vec<u32> = if u.port_states.is_empty() {
+                vec![]
+            } else {
+                u.port_states[1..].to_vec()
             };
-            state.tag_vlan.entries.retain(|e| e.vid != request.vid);
+            let entry = TagVlanEntry {
+                vid,
+                vlan_name: u.vlan_name.clone(),
+                port_states: stored,
+                port_pvids: vec![1; 10],
+            };
+            state.tag_vlan.entries.retain(|e| e.vid != vid);
             state.tag_vlan.entries.push(entry);
         }
         Ok(WriteResponse {

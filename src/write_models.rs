@@ -231,34 +231,35 @@ pub struct VlanPortEntry {
     pub frame_type: u32,
 }
 
-/// Body for `POST /tag_vlan.json` (create/update/delete one tagged-VLAN
-/// database entry).
+/// One entry of the `updatedVlans` array in a `POST /tag_vlan.json` body.
 ///
-/// **Confidence: speculative** — `POST /tag_vlan.json` is not yet documented
-/// in docs/API.md and field names are assumed; confirm against the web UI
-/// before using with `--live`.
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct TagVlanRequest {
+/// Confirmed against the web UI's own JS (tag_based_vlan.html, fw 2.0.0.3):
+/// `vlan_id` must be a **string**, and `port_states` is **1-based with a
+/// leading 0**: `port_states[0] = 0`, `port_states[i]` = state of port i
+/// (0 = not a member, 1 = untagged, 2 = tagged). The switch stores it
+/// 0-indexed on read.
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct TagVlanUpdate {
+    pub port_states: Vec<u32>,
     #[serde(rename = "vlan_id")]
-    pub vid: u32,
-    #[serde(rename = "vlan_name", skip_serializing_if = "Option::is_none")]
-    pub vlan_name: Option<String>,
-    /// Per-port membership (1-based ports, index 0 = port 1):
-    /// 0 = not a member, 1 = untagged, 2 = tagged
-    #[serde(rename = "port_states", skip_serializing_if = "Option::is_none")]
-    pub port_states: Option<Vec<u32>>,
-    #[serde(rename = "port_pvids", skip_serializing_if = "Option::is_none")]
-    pub port_pvids: Option<Vec<u32>>,
-    /// When true, delete the VLAN entry instead of updating it
-    #[serde(rename = "Delete", skip_serializing_if = "std::ops::Not::not")]
-    pub delete: bool,
+    pub vlan_id: String,
+    #[serde(rename = "vlan_name", default)]
+    pub vlan_name: String,
+}
+
+/// Body for `POST /tag_vlan.json` — confirmed format (see TagVlanUpdate):
+/// `{"deletedVlans":[20],"updatedVlans":[{"port_states":[...],"vlan_id":"20","vlan_name":""}]}`
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct TagVlanRequest {
+    #[serde(rename = "deletedVlans")]
+    pub deleted_vlans: Vec<u32>,
+    #[serde(rename = "updatedVlans")]
+    pub updated_vlans: Vec<TagVlanUpdate>,
 }
 
 impl TagVlanRequest {
     /// Build a write from CLI-style comma-separated port lists, using the
-    /// field names observed in a live `GET /tag_vlan.json` capture.
-    /// **Speculative**: the write format is inferred, not captured — verify
-    /// with `show tag-vlan` after the first live write.
+    /// format the web UI itself posts (verified live on fw 2.0.0.3).
     pub fn from_port_lists(
         vid: u32,
         tagged: Option<&str>,
@@ -267,47 +268,47 @@ impl TagVlanRequest {
         port_num: u32,
         delete: bool,
     ) -> Self {
-        let n = port_num.max(10) as usize;
+        let n = port_num.max(10);
+        if delete {
+            return Self {
+                deleted_vlans: vec![vid],
+                updated_vlans: vec![],
+            };
+        }
         let parse_list = |s: Option<&str>| -> Vec<u32> {
             s.map(|s| {
                 s.split(',')
                     .filter_map(|p| p.trim().parse::<u32>().ok())
-                    .filter(|p| *p >= 1 && (*p as usize) <= n)
+                    .filter(|p| *p >= 1 && *p <= n)
                     .collect()
             })
             .unwrap_or_default()
         };
         let tagged_ports = parse_list(tagged);
         let untagged_ports = parse_list(untagged);
-        let mut states: Vec<u32> = cur
-            .map(|e| {
-                let mut s = e.port_states.clone();
-                s.resize(n, 0);
-                s
-            })
-            .unwrap_or_else(|| vec![0; n]);
+        // 1-based array with leading 0, as the web UI posts it
+        let mut states: Vec<u32> = vec![0; (n + 1) as usize];
+        if let Some(e) = cur {
+            // stored entries are 0-indexed: port p lives at index p-1
+            for p in 1..=n {
+                if let Some(v) = e.port_states.get((p - 1) as usize) {
+                    states[p as usize] = *v;
+                }
+            }
+        }
         for p in &tagged_ports {
-            states[(*p - 1) as usize] = crate::models::PORT_STATE_TAGGED;
+            states[*p as usize] = crate::models::PORT_STATE_TAGGED;
         }
         for p in &untagged_ports {
-            states[(*p - 1) as usize] = crate::models::PORT_STATE_UNTAGGED;
-        }
-        let mut pvids: Vec<u32> = cur
-            .map(|e| {
-                let mut v = e.port_pvids.clone();
-                v.resize(n, 1);
-                v
-            })
-            .unwrap_or_else(|| vec![1; n]);
-        for p in &untagged_ports {
-            pvids[(*p - 1) as usize] = vid;
+            states[*p as usize] = crate::models::PORT_STATE_UNTAGGED;
         }
         Self {
-            vid,
-            vlan_name: cur.map(|e| e.vlan_name.clone()),
-            port_states: Some(states),
-            port_pvids: Some(pvids),
-            delete,
+            deleted_vlans: vec![],
+            updated_vlans: vec![TagVlanUpdate {
+                port_states: states,
+                vlan_id: vid.to_string(),
+                vlan_name: cur.map(|e| e.vlan_name.clone()).unwrap_or_default(),
+            }],
         }
     }
 }

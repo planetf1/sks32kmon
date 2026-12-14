@@ -239,14 +239,20 @@ record: a `{"PortNum":10}` header, then one entry per VLAN:
 VLAN 1 default — confirm the tagged value against the web UI on first write).
 `port_pvids[i]` = the port's PVID while a member untagged.
 
-**`POST /tag_vlan.json`** — implemented as `set tag-vlan`. Write body uses the
-same field names (inferred from the GET capture, still not devtools-verified):
+**`POST /tag_vlan.json`** — implemented as `set tag-vlan`. Write body
+**confirmed live on fw 2.0.0.3** (matches the web UI's own JS in
+`tag_based_vlan.html`): a wrapper with `deletedVlans` / `updatedVlans`.
+Note `vlan_id` is a **string** and `port_states` is **1-based with a leading
+0** (`port_states[0]` is unused/0, `port_states[i]` = state of port i);
+the switch stores it 0-indexed on read:
 
 ```json
-{ "vlan_id": 20, "vlan_name": "", "port_states": [0,0,0,0,0,0,2,0,0,0], "port_pvids": [1,1,1,1,1,1,1,1,1,1] }
+{ "deletedVlans": [],
+  "updatedVlans": [ { "port_states": [0,0,0,0,0,0,0,2,0,0,0], "vlan_id": "20", "vlan_name": "secure" } ] }
 ```
 
-Set `"Delete": true` to remove an entry. CLI: `set tag-vlan <vid> --tagged … --untagged … [--delete]`.
+Delete: `{ "deletedVlans": [20], "updatedVlans": [] }`.
+CLI: `set tag-vlan <vid> --tagged … --untagged … [--delete]`.
 
 ### 13. Storm Control
 
