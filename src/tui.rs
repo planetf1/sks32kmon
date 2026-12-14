@@ -720,6 +720,9 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                 if key.kind == KeyEventKind::Press {
                     // Edit mode input handling (field editing in Config pane)
                     if app.editing {
+                        let field = config_field_at(&app, app.config_cursor);
+                        let options =
+                            field_options(field.section_idx, field.field_idx, &field.label);
                         match key.code {
                             KeyCode::Esc => {
                                 app.editing = false;
@@ -735,10 +738,29 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                 app.refresh_all();
                                 last_tick = Instant::now();
                             }
-                            KeyCode::Backspace => {
+                            // Cycle through constrained options with ←/→ or Tab
+                            KeyCode::Left | KeyCode::Right | KeyCode::Tab
+                                if !options.is_empty() =>
+                            {
+                                let cur = app.edit_buffer.trim().to_lowercase();
+                                let pos = options.iter().position(|o| o.to_lowercase() == cur);
+                                let next = match (pos, key.code) {
+                                    (Some(i), KeyCode::Left) => {
+                                        if i == 0 {
+                                            options.len() - 1
+                                        } else {
+                                            i - 1
+                                        }
+                                    }
+                                    (Some(i), _) => (i + 1) % options.len(),
+                                    (None, _) => 0,
+                                };
+                                app.edit_buffer = options[next].to_string();
+                            }
+                            KeyCode::Backspace if options.is_empty() => {
                                 app.edit_buffer.pop();
                             }
-                            KeyCode::Char(c) => {
+                            KeyCode::Char(c) if options.is_empty() => {
                                 app.edit_buffer.push(c);
                             }
                             _ => {}
@@ -2687,6 +2709,72 @@ fn hint_for_field(section_idx: usize, field_idx: usize, label: &str) -> &'static
     }
 }
 
+/// Return the list of valid options for a field if it is constrained to a
+/// small set (for ←/→/Tab cycling in the editor). Empty vec = free text.
+fn field_options(section_idx: usize, field_idx: usize, label: &str) -> &'static [&'static str] {
+    // Port sections (2-11)
+    if (2..=11).contains(&section_idx) {
+        return match field_idx {
+            1 => &["Enabled", "Disabled"],
+            2 => &["Auto", "100", "1000", "2500"],
+            3 => &["On", "Off"],
+            401 => &["On", "Off"],
+            _ => &[],
+        };
+    }
+    // Storm per-port (24-33): free numeric, no cycle
+    if (24..=33).contains(&section_idx) {
+        return &[];
+    }
+    // Trunk per-port (35-44)
+    if (35..=44).contains(&section_idx) {
+        return match field_idx {
+            1 => &["static", "lacp", "none"],
+            4 => &["0", "1"],
+            _ => &[],
+        };
+    }
+    // VLAN per-port (12-21)
+    if (12..=21).contains(&section_idx) {
+        return match field_idx {
+            2 => &["All", "Tagged", "Untagged"],
+            _ => &[],
+        };
+    }
+    match section_idx {
+        1 => match field_idx {
+            5 => &["DHCP", "Static"],
+            _ => &[],
+        },
+        22 => match field_idx {
+            1 => &["enable", "disable"],
+            2 => &["stp", "rstp"],
+            200..=210 => &["on", "off"],
+            _ => &[],
+        },
+        23 => match field_idx {
+            1..=3 => &["on", "off"],
+            _ => &[],
+        },
+        34 => match field_idx {
+            1 => &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+            _ => &[],
+        },
+        45 => match field_idx {
+            1 => &["on", "off"],
+            _ => &[],
+        },
+        46 => match field_idx {
+            4 | 5 => &["yes"],
+            _ => &[],
+        },
+        _ => {
+            let _ = label;
+            &[]
+        }
+    }
+}
+
 // Port attribute order for the merged Ports table. Each cell keeps the
 // original (section_idx, field_idx) of the per-port sections so
 // apply_config_field works unchanged.
@@ -2981,7 +3069,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let keys = if app.filter_mode {
         "FILTER: type to filter, Enter/Esc=done  |  ↑↓=line  Enter=expand/edit  [/]=switch  a=apply  s=save  b=backup  R=restore  Tab=pane  q=quit"
     } else {
-        "Keys: ↑↓=line  Enter=expand section/port or edit field  [/]=switch  /=filter  a=apply  s=save  b=backup  R=restore  Tab=pane  t=theme  q=quit"
+        "Keys: ↑↓=line  Enter=expand/edit (←/→/Tab=cycle options)  [/]=switch  /=filter  a=apply  s=save  b=backup  R=restore  Tab=pane  t=theme  q=quit"
     };
     lines.push(Line::from(vec![Span::styled(
         keys,
@@ -3017,8 +3105,15 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
             ),
         ]));
     } else if app.editing {
-        let hint = config_field_at(app, app.config_cursor).hint.clone();
-        let hint_span = if hint.is_empty() {
+        let field = config_field_at(app, app.config_cursor);
+        let hint = field.hint.clone();
+        let options = field_options(field.section_idx, field.field_idx, &field.label);
+        let hint_span = if !options.is_empty() {
+            Span::styled(
+                format!("  [{}  ←/→/Tab=cycle]  [Enter=commit Esc=cancel]", hint),
+                Style::default().fg(app.theme.warn()),
+            )
+        } else if hint.is_empty() {
             Span::styled(
                 "  [Enter=commit Esc=cancel]",
                 Style::default().fg(app.theme.dim()),
@@ -4410,5 +4505,52 @@ mod hint_tests {
             "static | lacp | none"
         );
         assert_eq!(hint_for_field(35, 3, "  P1 Trunk Priority"), "1-255");
+    }
+}
+
+#[cfg(test)]
+mod options_tests {
+    use super::field_options;
+
+    #[test]
+    fn test_port_status_options() {
+        assert_eq!(field_options(5, 1, "Status"), &["Enabled", "Disabled"]);
+        assert_eq!(
+            field_options(5, 2, "Speed"),
+            &["Auto", "100", "1000", "2500"]
+        );
+        assert_eq!(field_options(5, 3, "Flow"), &["On", "Off"]);
+        assert!(field_options(5, 402, "Tx Good").is_empty()); // read-only
+    }
+
+    #[test]
+    fn test_stp_options() {
+        assert_eq!(field_options(22, 1, "Action"), &["enable", "disable"]);
+        assert_eq!(field_options(22, 2, "Mode"), &["stp", "rstp"]);
+        assert_eq!(field_options(22, 201, "P1 Edge"), &["on", "off"]);
+    }
+
+    #[test]
+    fn test_trunk_options() {
+        assert_eq!(
+            field_options(36, 1, "P2 Trunk Type"),
+            &["static", "lacp", "none"]
+        );
+        assert_eq!(field_options(36, 4, "P2 LACP"), &["0", "1"]);
+        assert!(field_options(36, 2, "P2 Group").is_empty()); // free numeric
+    }
+
+    #[test]
+    fn test_vlan_frame_options() {
+        assert_eq!(
+            field_options(15, 2, "Frame"),
+            &["All", "Tagged", "Untagged"]
+        );
+        assert!(field_options(15, 1, "PVID").is_empty()); // free numeric
+    }
+
+    #[test]
+    fn test_network_dhcp_options() {
+        assert_eq!(field_options(1, 5, "DHCP"), &["DHCP", "Static"]);
     }
 }
