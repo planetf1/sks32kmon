@@ -3594,7 +3594,6 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             .label
             .trim_start_matches("── VLAN ")
             .trim_end_matches('─')
-            .trim()
             .split_whitespace()
             .next()
             .and_then(|v| v.parse().ok())
@@ -3770,7 +3769,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn multiple_vlans_appear_in_config_pane() {
         let sd = mock_switch_data();
         let mut app = TuiApp {
@@ -3838,6 +3836,7 @@ mod tests {
         assert!(v20.value.contains("untag:3,6"), "value: {}", v20.value);
     }
 
+    #[test]
     fn parse_tag_vlan_handles_real_sse_format() {
         let raw = "data: {\"PortNum\":10}\n\ndata: {\"vlan_id\":1,\"vlan_name\":\"\",\"port_states\":[1,1,1,1,1,1,1,1,1,1],\"port_pvids\":[1,1,1,1,1,1,1,1,1,1]}\n\ndata: {\"vlan_id\":20,\"vlan_name\":\"secure\",\"port_states\":[0,0,0,0,0,0,2,0,0,0],\"port_pvids\":[1,1,1,1,1,1,1,1,1,1]}\n\n";
         let db = crate::client::parse_tag_vlan(raw).unwrap();
