@@ -1307,11 +1307,10 @@ fn cmd_vlan(client: &ApiClient, json: bool) -> Result<()> {
         );
     }
 
-    if let Some(pvids) = pvids {
-        println!();
-        println!(" {} (from compact endpoint)", "PVIDs:".dimmed());
-        println!("   {:?}", pvids.port_pvids);
-    }
+    // Compact PVID array (all_port_pvid.json) omitted — the per-port table above
+    // already shows PVID per port; the compact array has a leading 0 (CPU port)
+    // which is confusing when displayed as P1=0.
+    let _ = pvids;
 
     Ok(())
 }
@@ -1330,12 +1329,16 @@ fn cmd_stp(client: &ApiClient, json: bool) -> Result<()> {
         "Disabled".yellow()
     };
 
-    println!(
-        " {}  Mode: {}  ({})",
-        "SPANNING TREE".bold().white(),
-        stp.stp_rstp_mode,
-        enabled_str
-    );
+    if stp.stp_enable == "1" {
+        println!(
+            " {}  Mode: {}  ({})",
+            "SPANNING TREE".bold().white(),
+            stp.stp_rstp_mode,
+            enabled_str
+        );
+    } else {
+        println!(" {}  ({})", "SPANNING TREE".bold().white(), enabled_str);
+    }
     println!("{}", "╌".repeat(60));
     println!(
         " {} {} {} {}",
@@ -1482,10 +1485,10 @@ fn cmd_storm(client: &ApiClient, json: bool) -> Result<()> {
         println!(
             " {} {} {} {} {}",
             pad_str("Port", 7),
-            pad_str("Broadcast", 12),
-            pad_str("Multicast", 12),
-            pad_str("Unicast", 12),
-            pad_str("UnMcast", 12),
+            pad_str("Bcast Mbps", 12),
+            pad_str("Mcast Mbps", 12),
+            pad_str("Ucast Mbps", 12),
+            pad_str("UnMcast Mbps", 12),
         );
         println!("{}", "─".repeat(70));
         for p in &storm.ports {
