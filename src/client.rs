@@ -423,9 +423,15 @@ impl SwitchClient {
         let port_req = port_settings_response_to_apply(&snapshot.port_settings);
         self.set_port_settings(&port_req)?;
 
-        // 3. VLAN
-        let vlan_req = port_vlan_response_to_request(&snapshot.port_vlan);
-        self.set_port_vlan(&vlan_req)?;
+        // 3. VLAN (batch write applies one pvid/frame-type to a port list,
+        // so restore each port individually)
+        for e in snapshot.port_vlan.ports() {
+            self.set_port_vlan(&PortVlanRequest::single_port(
+                e.port_id,
+                e.pvid,
+                e.frame_type,
+            )?)?;
+        }
 
         // 4. IGMP
         let igmp = &snapshot.igmp_config;
@@ -791,31 +797,6 @@ fn port_settings_response_to_apply(resp: &PortSettingsResponse) -> PortSettingsA
         port_8: Some(to_req(&resp.port_8)),
         port_9: Some(to_req(&resp.port_9)),
         port_10: Some(to_req(&resp.port_10)),
-    }
-}
-
-/// Build a `PortVlanRequest` from a `PortVlanResponse`.
-fn port_vlan_response_to_request(resp: &PortVlanResponse) -> PortVlanRequest {
-    fn to_entry(e: &PortVlanEntry) -> Option<VlanPortEntry> {
-        Some(VlanPortEntry {
-            port_id: e.port_id,
-            pvid: e.pvid,
-            frame_type: e.frame_type,
-        })
-    }
-
-    PortVlanRequest {
-        port_num: resp.port_num,
-        port_1: to_entry(&resp.port_1),
-        port_2: to_entry(&resp.port_2),
-        port_3: to_entry(&resp.port_3),
-        port_4: to_entry(&resp.port_4),
-        port_5: to_entry(&resp.port_5),
-        port_6: to_entry(&resp.port_6),
-        port_7: to_entry(&resp.port_7),
-        port_8: to_entry(&resp.port_8),
-        port_9: to_entry(&resp.port_9),
-        port_10: to_entry(&resp.port_10),
     }
 }
 

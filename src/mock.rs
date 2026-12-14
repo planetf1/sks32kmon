@@ -396,35 +396,26 @@ impl MockSwitchClient {
             &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
         );
         let mut state = self.state.borrow_mut();
-
-        apply_vlan_to_port(&mut state.port_vlan.port_1, &request.port_1);
-        apply_vlan_to_port(&mut state.port_vlan.port_2, &request.port_2);
-        apply_vlan_to_port(&mut state.port_vlan.port_3, &request.port_3);
-        apply_vlan_to_port(&mut state.port_vlan.port_4, &request.port_4);
-        apply_vlan_to_port(&mut state.port_vlan.port_5, &request.port_5);
-        apply_vlan_to_port(&mut state.port_vlan.port_6, &request.port_6);
-        apply_vlan_to_port(&mut state.port_vlan.port_7, &request.port_7);
-        apply_vlan_to_port(&mut state.port_vlan.port_8, &request.port_8);
-        apply_vlan_to_port(&mut state.port_vlan.port_9, &request.port_9);
-        apply_vlan_to_port(&mut state.port_vlan.port_10, &request.port_10);
-
-        // Also update the compact PVID array
-        if let Some(ref e) = request.port_1 {
-            if (e.port_id as usize) < state.port_pvids.port_pvids.len() {
-                state.port_pvids.port_pvids[e.port_id as usize] = e.pvid;
-            }
+        let ft: u32 = request.frame_type.parse().unwrap_or(0);
+        let pvid: u32 = request.pvid.parse().unwrap_or(1);
+        let mut pvids = state.port_pvids.port_pvids.clone();
+        if pvids.len() < 11 {
+            pvids.resize(11, 1);
         }
-        // ... repeat for other ports (simplified — covers port_1 through port_10)
-        update_pvid_array(&mut state.port_pvids, &request.port_2);
-        update_pvid_array(&mut state.port_pvids, &request.port_3);
-        update_pvid_array(&mut state.port_pvids, &request.port_4);
-        update_pvid_array(&mut state.port_pvids, &request.port_5);
-        update_pvid_array(&mut state.port_pvids, &request.port_6);
-        update_pvid_array(&mut state.port_pvids, &request.port_7);
-        update_pvid_array(&mut state.port_pvids, &request.port_8);
-        update_pvid_array(&mut state.port_pvids, &request.port_9);
-        update_pvid_array(&mut state.port_pvids, &request.port_10);
-
+        for p in &request.selection {
+            let port: u32 = p.parse().unwrap_or(0);
+            if !(1..=10).contains(&port) {
+                continue;
+            }
+            {
+                let mut ports = state.port_vlan.ports_mut();
+                let e = ports.get_mut((port - 1) as usize).unwrap();
+                e.pvid = pvid;
+                e.frame_type = ft;
+            }
+            pvids[port as usize] = pvid;
+        }
+        state.port_pvids.port_pvids = pvids;
         Ok(WriteResponse {
             result: Some("success".to_string()),
         })
@@ -975,22 +966,6 @@ fn apply_port_setting_to_cfg(cfg: &mut PortCfg, update: &Option<PortSettingsRequ
         if let Some(ref v) = u.flow_ctrl_cfg {
             cfg.flow_ctrl_cfg = v.clone();
             cfg.flow_ctrl_actual = v.clone(); // mock: config = actual
-        }
-    }
-}
-
-fn apply_vlan_to_port(entry: &mut PortVlanEntry, update: &Option<VlanPortEntry>) {
-    if let Some(u) = update {
-        entry.pvid = u.pvid;
-        entry.frame_type = u.frame_type;
-    }
-}
-
-fn update_pvid_array(pvids: &mut PortPvidsResponse, update: &Option<VlanPortEntry>) {
-    if let Some(u) = update {
-        let idx = u.port_id as usize;
-        if idx < pvids.port_pvids.len() {
-            pvids.port_pvids[idx] = u.pvid;
         }
     }
 }

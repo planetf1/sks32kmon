@@ -355,6 +355,21 @@ pub struct PortVlanResponse {
 }
 
 impl PortVlanResponse {
+    pub fn ports_mut(&mut self) -> Vec<&mut PortVlanEntry> {
+        vec![
+            &mut self.port_1,
+            &mut self.port_2,
+            &mut self.port_3,
+            &mut self.port_4,
+            &mut self.port_5,
+            &mut self.port_6,
+            &mut self.port_7,
+            &mut self.port_8,
+            &mut self.port_9,
+            &mut self.port_10,
+        ]
+    }
+
     pub fn ports(&self) -> Vec<&PortVlanEntry> {
         vec![
             &self.port_1,

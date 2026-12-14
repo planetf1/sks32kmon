@@ -181,56 +181,41 @@ pub struct NetworkSettingsRequest {
 // VLAN
 // ---------------------------------------------------------------------------
 
-/// Body for `POST /port_vlan.json` (set per-port PVID and frame type)
-/// **Confidence: speculative** (not yet captured from web UI)
-#[derive(Debug, Deserialize, Serialize, Clone)]
+/// Body for `POST /port_vlan.json` — **confirmed against the web UI's own
+/// JS** (`port_based_vlan.html`, fw 2.0.0.3). The write is batch-style: one
+/// frame type + one PVID applied to a list of selected ports. Form-serialized
+/// values are strings, so `vlan_id`/pvid/frame type go over the wire as
+/// strings and the port list as an array of strings.
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct PortVlanRequest {
-    #[serde(rename = "PortNum")]
-    pub port_num: u32,
-
-    #[serde(rename = "Port_1")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_1: Option<VlanPortEntry>,
-    #[serde(rename = "Port_2")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_2: Option<VlanPortEntry>,
-    #[serde(rename = "Port_3")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_3: Option<VlanPortEntry>,
-    #[serde(rename = "Port_4")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_4: Option<VlanPortEntry>,
-    #[serde(rename = "Port_5")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_5: Option<VlanPortEntry>,
-    #[serde(rename = "Port_6")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_6: Option<VlanPortEntry>,
-    #[serde(rename = "Port_7")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_7: Option<VlanPortEntry>,
-    #[serde(rename = "Port_8")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_8: Option<VlanPortEntry>,
-    #[serde(rename = "Port_9")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_9: Option<VlanPortEntry>,
-    #[serde(rename = "Port_10")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_10: Option<VlanPortEntry>,
+    #[serde(rename = "port_based_vlan_frame_type")]
+    pub frame_type: String,
+    #[serde(rename = "port_based_vlan_pvid_input")]
+    pub pvid: String,
+    #[serde(rename = "port_based_vlan_selection")]
+    pub selection: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct VlanPortEntry {
-    #[serde(rename = "Port_Id")]
-    pub port_id: u32,
-    #[serde(rename = "PVID")]
-    pub pvid: u32,
-    /// 0 = All, 1 = Tagged, 2 = Untagged
-    #[serde(rename = "Frame_Type")]
-    pub frame_type: u32,
+impl PortVlanRequest {
+    /// Apply one PVID/frame-type to a single port (CLI/TUI convenience).
+    pub fn single_port(port: u32, pvid: u32, frame_type: u32) -> anyhow::Result<Self> {
+        if !(1..=10).contains(&port) {
+            anyhow::bail!("Invalid port: {}. Must be 1-10.", port);
+        }
+        Ok(Self {
+            frame_type: frame_type.to_string(),
+            pvid: pvid.to_string(),
+            selection: vec![port.to_string()],
+        })
+    }
 }
 
+// ---------------------------------------------------------------------------
+// IGMP
+// ---------------------------------------------------------------------------
+
+/// Body for `POST /igmp_config.json`
+/// **Confidence: speculative** (inferred from GET response)
 /// One entry of the `updatedVlans` array in a `POST /tag_vlan.json` body.
 ///
 /// Confirmed against the web UI's own JS (tag_based_vlan.html, fw 2.0.0.3):
@@ -313,44 +298,6 @@ impl TagVlanRequest {
     }
 }
 
-impl PortVlanRequest {
-    /// Create a VLAN request for a single port.
-    ///
-    /// Returns an error if `port_id` is not in the valid range (1–10).
-    pub fn single_port(port_id: u32, pvid: u32, frame_type: u32) -> Result<Self> {
-        use anyhow::bail;
-
-        if !(1..=10).contains(&port_id) {
-            bail!("Invalid port number: {}. Must be 1–10.", port_id);
-        }
-
-        let entry = Some(VlanPortEntry {
-            port_id,
-            pvid,
-            frame_type,
-        });
-        Ok(Self {
-            port_num: 10,
-            port_1: if port_id == 1 { entry.clone() } else { None },
-            port_2: if port_id == 2 { entry.clone() } else { None },
-            port_3: if port_id == 3 { entry.clone() } else { None },
-            port_4: if port_id == 4 { entry.clone() } else { None },
-            port_5: if port_id == 5 { entry.clone() } else { None },
-            port_6: if port_id == 6 { entry.clone() } else { None },
-            port_7: if port_id == 7 { entry.clone() } else { None },
-            port_8: if port_id == 8 { entry.clone() } else { None },
-            port_9: if port_id == 9 { entry.clone() } else { None },
-            port_10: if port_id == 10 { entry } else { None },
-        })
-    }
-}
-
-// ---------------------------------------------------------------------------
-// IGMP
-// ---------------------------------------------------------------------------
-
-/// Body for `POST /igmp_config.json`
-/// **Confidence: speculative** (inferred from GET response)
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct IgmpConfigRequest {
     /// "on" or "off"
