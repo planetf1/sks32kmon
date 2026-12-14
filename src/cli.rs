@@ -21,10 +21,21 @@ use crate::write_models::*;
     about = "Manage XikeStor SKS3200-8E2X switches",
     version,
     long_about = concat!(
-        "Query one or more SKS3200-8E2X switches.\n\n",
+        "Manage XikeStor SKS3200-8E2X switches (CLI + TUI).\n\n",
         "Switches can be pre-configured in ~/.config/sks3200/config.toml.\n",
         "When no --switch is given, ALL configured switches are queried.\n",
-        "Use -s <name> to target specific switches by config name or IP."
+        "Use -s <name> to target specific switches by config name or IP.\n\n",
+        "Examples:\n",
+        "  sks3200 show all                          Full status of all switches\n",
+        "  sks3200 -s office show ports              Ports on one switch\n",
+        "  sks3200 -s office set port 6 --speed 2500 --flow on\n",
+        "  sks3200 -s office set vlan 6 --pvid 20    Move port 6 to VLAN 20\n",
+        "  sks3200 -s office set storm 7 --broadcast 100\n",
+        "  sks3200 -s office set trunk 7 --trunk-type static --group 0\n",
+        "  sks3200 --mock set port 1 --status disabled   Safe dry run (no switch touched)\n",
+        "  sks3200 -s office set port 1 --status disabled --dry-run  Preview only\n",
+        "  sks3200 monitor                           TUI dashboard\n\n",
+        "Constrained options show [possible values: ...] in --help for each subcommand."
     )
 )]
 pub struct Args {
@@ -340,8 +351,8 @@ pub enum SetCommand {
     },
     /// Configure loop protection
     LoopProtection {
-        /// Enable loop detection (true/false)
-        #[arg(long)]
+        /// Enable loop detection
+        #[arg(long, value_parser = ["true", "false", "on", "off", "1", "0"])]
         enable: Option<String>,
         /// Detection interval in seconds
         #[arg(long)]
