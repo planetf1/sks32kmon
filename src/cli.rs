@@ -2483,7 +2483,10 @@ fn cmd_eee(client: &ApiClient, json: bool) -> Result<()> {
     }
     println!(" {}", "EEE per-port config:".bold());
     if let Some(obj) = val.as_object() {
-        let mut ports: Vec<_> = obj.iter().collect();
+        let mut ports: Vec<_> = obj
+            .iter()
+            .filter(|(k, _)| k.starts_with("Idx_") && !k.starts_with("ext_"))
+            .collect();
         ports.sort_by_key(|(k, _)| {
             k.strip_prefix("Idx_")
                 .and_then(|n| n.parse::<u32>().ok())
@@ -2494,6 +2497,20 @@ fn cmd_eee(client: &ApiClient, json: bool) -> Result<()> {
                 .strip_prefix("Idx_")
                 .and_then(|n| n.parse::<u32>().ok())
                 .map(|n| n + 1)
+                .unwrap_or(0);
+            let enable = v.get("eee_enable").and_then(|e| e.as_str()).unwrap_or("?");
+            let active = v.get("eee_active").and_then(|e| e.as_str()).unwrap_or("?");
+            println!(
+                "  P{:<2}  enable: {:<4}  active: {}",
+                port_num, enable, active
+            );
+        }
+        // SFP+ extras (ports 9-10)
+        for (k, v) in obj.iter().filter(|(k, _)| k.starts_with("ext_Idx_")) {
+            let port_num = k
+                .strip_prefix("ext_Idx_")
+                .and_then(|n| n.parse::<u32>().ok())
+                .map(|n| n + 9)
                 .unwrap_or(0);
             let enable = v.get("eee_enable").and_then(|e| e.as_str()).unwrap_or("?");
             let active = v.get("eee_active").and_then(|e| e.as_str()).unwrap_or("?");
