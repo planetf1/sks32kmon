@@ -382,8 +382,15 @@ impl SwitchClient {
     }
 
     /// Configure port mirroring — `POST /port_mirror.json`
-    /// **Confidence: speculative**
-    pub fn set_port_mirror(&self, request: &PortMirrorRequest) -> Result<WriteResponse> {
+    /// Uses the confirmed flat wire format from the official web UI.
+    pub fn set_port_mirror(&self, request: &PortMirrorWriteRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("port_mirror.json", &body)
+    }
+
+    /// Legacy per-port mirror request (inferred shape, may be rejected by firmware)
+    #[allow(dead_code)]
+    pub fn set_port_mirror_legacy(&self, request: &PortMirrorRequest) -> Result<WriteResponse> {
         let body = serde_json::to_value(request)?;
         self.post_json("port_mirror.json", &body)
     }
@@ -559,7 +566,9 @@ impl SwitchClient {
         }
 
         // 6. Port mirror
-        self.set_port_mirror(&port_mirror_response_to_request(&snapshot.port_mirror))?;
+        self.set_port_mirror(&port_mirror_response_to_write_request(
+            &snapshot.port_mirror,
+        ))?;
 
         // 7. STP
         self.set_stp_config(&StpConfigRequest {
@@ -901,28 +910,56 @@ fn port_settings_response_to_apply(resp: &PortSettingsResponse) -> PortSettingsA
 }
 
 /// Build a `PortMirrorRequest` from a `PortMirrorResponse`.
-fn port_mirror_response_to_request(resp: &PortMirrorResponse) -> PortMirrorRequest {
-    fn to_entry(e: &PortMirrorEntry) -> Option<PortMirrorEntry> {
-        Some(PortMirrorEntry {
-            port_id: e.port_id.clone(),
-            ingress_status: e.ingress_status.clone(),
-            egress_status: e.egress_status.clone(),
+fn port_mirror_response_to_write_request(resp: &PortMirrorResponse) -> PortMirrorWriteRequest {
+    // Collect all source ports with ingress or egress enabled
+    let entries = [
+        &resp.port_1,
+        &resp.port_2,
+        &resp.port_3,
+        &resp.port_4,
+        &resp.port_5,
+        &resp.port_6,
+        &resp.port_7,
+        &resp.port_8,
+        &resp.port_9,
+        &resp.port_10,
+    ];
+    let mirrored: Vec<String> = entries
+        .iter()
+        .filter(|e| e.ingress_status == "Enabled" || e.egress_status == "Enabled")
+        .map(|e| e.port_id.clone())
+        .collect();
+    // The UI applies a single global ingress/egress value to all selected ports.
+    // Derive from the first enabled entry (or "0" if none).
+    let first = entries
+        .iter()
+        .find(|e| e.ingress_status == "Enabled" || e.egress_status == "Enabled");
+    let ingress = first
+        .map(|e| {
+            if e.ingress_status == "Enabled" {
+                "1"
+            } else {
+                "0"
+            }
         })
-    }
+        .unwrap_or("0")
+        .to_string();
+    let egress = first
+        .map(|e| {
+            if e.egress_status == "Enabled" {
+                "1"
+            } else {
+                "0"
+            }
+        })
+        .unwrap_or("0")
+        .to_string();
 
-    PortMirrorRequest {
-        port_num: resp.port_num.clone(),
-        monitoring_port_id: resp.monitoring_port_id.clone(),
-        port_1: to_entry(&resp.port_1),
-        port_2: to_entry(&resp.port_2),
-        port_3: to_entry(&resp.port_3),
-        port_4: to_entry(&resp.port_4),
-        port_5: to_entry(&resp.port_5),
-        port_6: to_entry(&resp.port_6),
-        port_7: to_entry(&resp.port_7),
-        port_8: to_entry(&resp.port_8),
-        port_9: to_entry(&resp.port_9),
-        port_10: to_entry(&resp.port_10),
+    PortMirrorWriteRequest {
+        ingress_status: ingress,
+        egress_status: egress,
+        mirrored_port_selection: mirrored,
+        mirroring_port_selection: resp.monitoring_port_id.clone(),
     }
 }
 
@@ -1045,5 +1082,77 @@ mod tests {
         assert_eq!(v["mac_txt"], "aa:bb:cc:dd:ee:ff");
         assert_eq!(v["port_id_text"], "3");
         assert_eq!(v["fid_text"], "20");
+    }
+}
+
+// Appended wire-format tests for mirror/trunk fixes
+#[cfg(test)]
+mod wire_format_tests {
+    use super::*;
+
+    #[test]
+    fn test_port_mirror_write_request_wire_format() {
+        let req = PortMirrorWriteRequest {
+            ingress_status: "1".to_string(),
+            egress_status: "0".to_string(),
+            mirrored_port_selection: vec!["3".to_string(), "5".to_string()],
+            mirroring_port_selection: "1".to_string(),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["Ingress_Status"], "1");
+        assert_eq!(v["Egress_Status"], "0");
+        assert_eq!(v["mirrored_port_selection"], serde_json::json!(["3", "5"]));
+        assert_eq!(v["mirroring_port_selection"], "1");
+    }
+
+    #[test]
+    fn test_trunk_entry_omits_state_in_post() {
+        let entry = TrunkPortEntry {
+            port_id: 7,
+            port_type: Some(0),
+            port_priority: Some(128),
+            lacp_timeout: Some(0),
+            group_index: Some(0),
+            state: Some(1), // should NOT appear in serialized output
+        };
+        let v = serde_json::to_value(&entry).unwrap();
+        assert_eq!(v["portTypeId_7"], 0);
+        assert_eq!(v["portPriorityId_7"], 128);
+        assert_eq!(v["lacpTimeoutId_7"], 0);
+        assert_eq!(v["Port_7_grpInd"], 0);
+        assert!(v.get("state").is_none());
+        assert!(v.get("Port_7_state").is_none());
+    }
+
+    #[test]
+    fn test_trunk_config_request_full_body() {
+        let entry = TrunkPortEntry {
+            port_id: 7,
+            port_type: Some(1),
+            port_priority: Some(200),
+            lacp_timeout: Some(1),
+            group_index: Some(3),
+            state: None,
+        };
+        let req = TrunkConfigRequest {
+            port_num: 10,
+            system_priority: 32768,
+            port_1: None,
+            port_2: None,
+            port_3: None,
+            port_4: None,
+            port_5: None,
+            port_6: None,
+            port_7: Some(entry),
+            port_8: None,
+            port_9: None,
+            port_10: None,
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["system_priority"], 32768);
+        assert_eq!(v["Port_7"]["portTypeId_7"], 1);
+        assert_eq!(v["Port_7"]["portPriorityId_7"], 200);
+        assert_eq!(v["Port_7"]["Port_7_grpInd"], 3);
+        assert!(v.get("Port_1").is_none());
     }
 }

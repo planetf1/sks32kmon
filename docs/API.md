@@ -377,9 +377,9 @@ Response format TBD (not yet captured).
 | `POST /tag_vlan.json` | POST | Tagged-VLAN DB entry (VID, TaggedPorts, UntaggedPorts, Delete) — speculative, see §12b |
 | `POST /igmp_config.json` | POST | IGMP snooping (on/off, fast leave, flood) |
 | `POST /storm_ctrl_cfg.json` | POST | Storm control rates per-port (Kbps) |
-| `POST /port_mirror.json` | POST | Mirror destination + per-port source settings |
+| `POST /port_mirror.json` | POST | Flat format: `{Ingress_Status, Egress_Status, mirrored_port_selection[], mirroring_port_selection}` (confirmed from UI) |
 | `POST /stp.json` | POST | STP enable/disable + per-port edge |
-| `POST /port_trunk_cfg.json` | POST | Trunk type, group, priority per-port |
+| `POST /port_trunk_cfg.json` | POST | Full form body: `system_priority` + all 10 `Port_N` entries with `portTypeId_N`/`portPriorityId_N`/`lacpTimeoutId_N`/`Port_N_grpInd` (no state field) |
 | `POST /port_lock_cfg.json` | POST | Loop protection (`loop_stp_sel`, `detect_enable`, `time_interval`, `cPrev`) |
 | `POST /igmp_query_config.json` | POST | Add IGMP querier (`vlan_id`, `igmp_version`, `protocol_type`, `query_ip`) |
 | `POST /igmp_query_del_config.json` | POST | Delete IGMP querier (`vlan_id`, `igmp_version`, `query_ip`) |

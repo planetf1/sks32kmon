@@ -336,7 +336,7 @@ dashboard keeps its request load low:
 | `set storm` | Configure storm control rates |
 | `set stp` | `--action enable\|disable`, `--mode stp\|rstp`, or per-port `--port N --edge on|off` / `--port N --cost <u32>` |
 | `set mirror` | Configure port mirroring |
-| `set trunk` | Configure trunk/LACP per-port |
+| `set trunk` | Configure trunk/LACP per-port (`--trunk-type`, `--group`, `--priority`, `--lacp-timeout`, `--system-priority`) |
 | `set loop-protection` | Configure loop protection |
 | `set igmp-querier` | Add/delete IGMP querier (`--vlan`, `--version`, `--query-ip`, `--delete`) |
 | `set igmp-router` | Add/delete static router port (`--vlan`, `--port`, `--delete`) |
@@ -466,6 +466,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 |---|---|---|
 | **`eee_config.json` POST format is inferred** | The GET is captured (`Idx_N: {eee_enable, eee_active}`); the POST mirrors it with `skip_serializing_if` on unset ports. Confirmed via the web UI HTML form. | Verify with `show eee` after the first `--live` write on a down port. |
 | **IGMP querier/router, static MAC, and password endpoints** | Wire formats captured from the official web UI HTML forms (FW 2.0.0.3, 2026-12-14) but not yet exercised live. | Test with `--mock` first, then `--dry-run`, then one `--live` write on a non-critical setting. |
+
+Fixed in 0.1.21: `set mirror` now posts the **confirmed** flat wire format (`Ingress_Status`/`Egress_Status`/`mirrored_port_selection[]`/`mirroring_port_selection`) — the old per-port `Port_N` body was the GET response shape and would be rejected. `set trunk` now sends all 10 port entries (preserving existing values), reads `system_priority` from live config instead of hardcoding 32768, and omits the read-only `state` field from the POST body. Added `--system-priority` flag to `set trunk`.
 
 Fixed in 0.1.20: `set vlan` now posts the **confirmed** `port_vlan.json` batch format (`port_based_vlan_frame_type`/`port_based_vlan_pvid_input`/`port_based_vlan_selection`, string values) — the old per-port `Port_<n>` body was rejected with HTTP 400; verified live. Restore applies VLANs per port.\n\nFixed in 0.1.19: `set tag-vlan` now posts the **confirmed** write format (`deletedVlans`/`updatedVlans` wrapper, string `vlan_id`, 1-based `port_states` with leading 0) — verified live against the switch; the earlier inferred body was rejected with HTTP 400.\n\nFixed in 0.1.18: `tag_vlan.json` now parses the real captured format (SSE `data:` lines with `vlan_id`/`port_states`/`port_pvids` — the old assumed `VLAN_Num`/`TaggedPorts` shape never matched real hardware, so `show tag-vlan` errored on live switches). Writes use the captured field names; `port_states` 2 = tagged is still inferred — confirm once against the web UI.\n\nFixed in 0.1.17: full display coverage of port data — the TUI port rows now
 expose read-only link speed, EEE, SFP+ extras (ports 9/10) and all packet

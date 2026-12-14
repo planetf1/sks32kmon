@@ -6,7 +6,7 @@ use colored::*;
 
 use crate::api::ApiClient;
 use crate::config::{self, SwitchTarget};
-use crate::models::PortMirrorEntry;
+
 #[cfg(feature = "tui")]
 use crate::tui;
 use crate::write_models::*;
@@ -321,6 +321,9 @@ pub enum SetCommand {
         /// LACP timeout (0 = long, 1 = short)
         #[arg(long)]
         lacp_timeout: Option<u32>,
+        /// LACP system priority (0-65535) — global setting
+        #[arg(long)]
+        system_priority: Option<u32>,
     },
     /// Configure loop protection
     LoopProtection {
@@ -652,6 +655,7 @@ fn run_command_on(
                 group,
                 priority,
                 lacp_timeout,
+                system_priority,
             } => cmd_trunk_set(
                 client,
                 json,
@@ -660,6 +664,7 @@ fn run_command_on(
                 *group,
                 *priority,
                 *lacp_timeout,
+                *system_priority,
             ),
             SetCommand::LoopProtection {
                 enable,
@@ -2200,63 +2205,41 @@ fn cmd_mirror_set(
         .map(|p| p.to_string())
         .unwrap_or_else(|| "0".to_string());
 
-    let mut ingress_ports: Vec<u32> = Vec::new();
-    let mut egress_ports: Vec<u32> = Vec::new();
-
-    if let Some(ports) = source_ingress {
-        for p in ports.split(',') {
-            let p = p.trim();
-            if !p.is_empty() {
-                ingress_ports.push(p.parse().context("Invalid port number in source_ingress")?);
-            }
-        }
-    }
-
-    if let Some(ports) = source_egress {
-        for p in ports.split(',') {
-            let p = p.trim();
-            if !p.is_empty() {
-                egress_ports.push(p.parse().context("Invalid port number in source_egress")?);
-            }
-        }
-    }
-
-    let mut request = PortMirrorRequest {
-        port_num: "10".to_string(),
-        monitoring_port_id: monitor_port_id.clone(),
-        port_1: None,
-        port_2: None,
-        port_3: None,
-        port_4: None,
-        port_5: None,
-        port_6: None,
-        port_7: None,
-        port_8: None,
-        port_9: None,
-        port_10: None,
+    let parse_ports = |s: &str| -> Result<Vec<String>> {
+        s.split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                p.parse::<u32>()
+                    .context(format!("Invalid port number: {}", p))?;
+                Ok(p)
+            })
+            .collect()
     };
 
-    for port_id in 1..=10u32 {
-        let has_ingress = ingress_ports.contains(&port_id);
-        let has_egress = egress_ports.contains(&port_id);
+    let ingress_ports: Vec<String> = match source_ingress {
+        Some(s) => parse_ports(s)?,
+        None => vec![],
+    };
+    let egress_ports: Vec<String> = match source_egress {
+        Some(s) => parse_ports(s)?,
+        None => vec![],
+    };
 
-        if has_ingress || has_egress {
-            let entry = PortMirrorEntry {
-                port_id: port_id.to_string(),
-                ingress_status: if has_ingress {
-                    "Enabled".to_string()
-                } else {
-                    "Disabled".to_string()
-                },
-                egress_status: if has_egress {
-                    "Enabled".to_string()
-                } else {
-                    "Disabled".to_string()
-                },
-            };
-            set_mirror_entry(&mut request, port_id, Some(entry))?;
+    // Confirmed flat wire format from the official web UI (FW 2.0.0.3):
+    // one global ingress/egress flag + array of source ports + destination port
+    let mut selected: Vec<String> = Vec::new();
+    for p in ingress_ports.iter().chain(egress_ports.iter()) {
+        if !selected.contains(p) {
+            selected.push(p.clone());
         }
     }
+    let request = PortMirrorWriteRequest {
+        ingress_status: if ingress_ports.is_empty() { "0" } else { "1" }.to_string(),
+        egress_status: if egress_ports.is_empty() { "0" } else { "1" }.to_string(),
+        mirrored_port_selection: selected,
+        mirroring_port_selection: monitor_port_id.clone(),
+    };
 
     if json {
         println!("{}", serde_json::to_string_pretty(&request)?);
@@ -2282,28 +2265,7 @@ fn cmd_mirror_set(
     Ok(())
 }
 
-/// Set a port entry on a PortMirrorRequest by port number.
-fn set_mirror_entry(
-    request: &mut PortMirrorRequest,
-    port_id: u32,
-    entry: Option<PortMirrorEntry>,
-) -> Result<()> {
-    match port_id {
-        1 => request.port_1 = entry,
-        2 => request.port_2 = entry,
-        3 => request.port_3 = entry,
-        4 => request.port_4 = entry,
-        5 => request.port_5 = entry,
-        6 => request.port_6 = entry,
-        7 => request.port_7 = entry,
-        8 => request.port_8 = entry,
-        9 => request.port_9 = entry,
-        10 => request.port_10 = entry,
-        _ => anyhow::bail!("Invalid port number: {}. Must be 1-10.", port_id),
-    }
-    Ok(())
-}
-
+#[allow(clippy::too_many_arguments)]
 fn cmd_trunk_set(
     client: &ApiClient,
     json: bool,
@@ -2312,6 +2274,7 @@ fn cmd_trunk_set(
     group: Option<u32>,
     priority: Option<u32>,
     lacp_timeout: Option<u32>,
+    system_priority: Option<u32>,
 ) -> Result<()> {
     let mapped_type = trunk_type.map(|t| match t {
         "static" => 0u32,
@@ -2320,63 +2283,68 @@ fn cmd_trunk_set(
         _ => unreachable!(), // value_parser restricts to ["static", "lacp", "none"]
     });
 
-    let state = mapped_type.map(|t| if t == 2 { 0u32 } else { 1u32 });
-
-    // Preserve priority/timeout from live config when not explicitly given
+    // Read live config to preserve all port values and system priority
     let cur = client.get_trunk_config().ok();
-    let cur_get = |key: &str| -> Option<u32> {
+    let cur_sys_prio = cur.as_ref().map(|t| t.system_priority).unwrap_or(32768);
+    let sys_prio = system_priority.unwrap_or(cur_sys_prio);
+
+    let cur_get = |p: u32, key: &str| -> Option<u32> {
         cur.as_ref()
-            .and_then(|t| t.raw.get(format!("Port_{}", port)))
-            .and_then(|p| p.get(key))
+            .and_then(|t| t.raw.get(format!("Port_{}", p)))
+            .and_then(|pt| pt.get(key))
             .and_then(|v| v.as_u64())
             .map(|v| v as u32)
     };
-    let entry = TrunkPortEntry {
-        port_id: port,
-        port_type: mapped_type,
-        port_priority: Some(
-            priority
-                .or_else(|| cur_get(&format!("portPriorityId_{}", port)))
-                .unwrap_or(128),
-        ),
-        lacp_timeout: Some(
-            lacp_timeout
-                .or_else(|| cur_get(&format!("lacpTimeoutId_{}", port)))
-                .unwrap_or(0),
-        ),
-        group_index: group.or_else(|| cur_get(&format!("Port_{}_grpInd", port))),
-        state,
-    };
 
-    let mut request = TrunkConfigRequest {
-        port_num: 10,
-        system_priority: 32768,
-        port_1: None,
-        port_2: None,
-        port_3: None,
-        port_4: None,
-        port_5: None,
-        port_6: None,
-        port_7: None,
-        port_8: None,
-        port_9: None,
-        port_10: None,
-    };
-
-    // Set the entry for the specified port
-    match port {
-        1 => request.port_1 = Some(entry),
-        2 => request.port_2 = Some(entry),
-        3 => request.port_3 = Some(entry),
-        4 => request.port_4 = Some(entry),
-        5 => request.port_5 = Some(entry),
-        6 => request.port_6 = Some(entry),
-        7 => request.port_7 = Some(entry),
-        8 => request.port_8 = Some(entry),
-        9 => request.port_9 = Some(entry),
-        10 => request.port_10 = Some(entry),
-        _ => anyhow::bail!("Invalid port number: {}. Must be 1-10.", port),
+    // Build entries for ALL 10 ports (the UI sends the full form), preserving
+    // existing values and overriding only the target port
+    let mut entries: Vec<TrunkPortEntry> = Vec::with_capacity(10);
+    for p in 1..=10u32 {
+        let is_target = p == port;
+        entries.push(TrunkPortEntry {
+            port_id: p,
+            port_type: if is_target {
+                mapped_type
+            } else {
+                cur_get(p, &format!("portTypeId_{}", p))
+            },
+            port_priority: Some(if is_target {
+                priority
+                    .or_else(|| cur_get(p, &format!("portPriorityId_{}", p)))
+                    .unwrap_or(128)
+            } else {
+                cur_get(p, &format!("portPriorityId_{}", p)).unwrap_or(128)
+            }),
+            lacp_timeout: Some(if is_target {
+                lacp_timeout
+                    .or_else(|| cur_get(p, &format!("lacpTimeoutId_{}", p)))
+                    .unwrap_or(0)
+            } else {
+                cur_get(p, &format!("lacpTimeoutId_{}", p)).unwrap_or(0)
+            }),
+            group_index: if is_target {
+                group.or_else(|| cur_get(p, &format!("Port_{}_grpInd", p)))
+            } else {
+                cur_get(p, &format!("Port_{}_grpInd", p))
+            },
+            state: None, // not sent in POST (read-only field)
+        });
     }
+
+    let request = TrunkConfigRequest {
+        port_num: 10,
+        system_priority: sys_prio,
+        port_1: Some(entries[0].clone()),
+        port_2: Some(entries[1].clone()),
+        port_3: Some(entries[2].clone()),
+        port_4: Some(entries[3].clone()),
+        port_5: Some(entries[4].clone()),
+        port_6: Some(entries[5].clone()),
+        port_7: Some(entries[6].clone()),
+        port_8: Some(entries[7].clone()),
+        port_9: Some(entries[8].clone()),
+        port_10: Some(entries[9].clone()),
+    };
 
     if json {
         println!("{}", serde_json::to_string_pretty(&request)?);

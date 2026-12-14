@@ -267,8 +267,8 @@ impl ApiClient {
         }
     }
 
-    /// `POST /port_mirror.json` — configure port mirroring
-    pub fn set_port_mirror(&self, request: &PortMirrorRequest) -> Result<WriteResponse> {
+    /// `POST /port_mirror.json` — configure port mirroring (confirmed flat wire format)
+    pub fn set_port_mirror(&self, request: &PortMirrorWriteRequest) -> Result<WriteResponse> {
         match self {
             ApiClient::Real(c) => c.set_port_mirror(request),
             ApiClient::Mock(c) => c.set_port_mirror(request),

@@ -330,10 +330,32 @@ pub struct StormControlRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Port mirror
+// Port mirror — write format (confirmed from official web UI, FW 2.0.0.3)
 // ---------------------------------------------------------------------------
 
-/// Body for `POST /port_mirror.json`
+/// Body for `POST /port_mirror.json` — flat format confirmed from the UI's
+/// axios POST. `Ingress_Status`/`Egress_Status` are single global values
+/// ("0"/"1") applied to all selected source ports; `mirrored_port_selection`
+/// is an array of source port IDs; `mirroring_port_selection` is the single
+/// destination port ("0" = disable mirroring).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct PortMirrorWriteRequest {
+    #[serde(rename = "Ingress_Status")]
+    pub ingress_status: String,
+    #[serde(rename = "Egress_Status")]
+    pub egress_status: String,
+    #[serde(rename = "mirrored_port_selection")]
+    pub mirrored_port_selection: Vec<String>,
+    #[serde(rename = "mirroring_port_selection")]
+    pub mirroring_port_selection: String,
+}
+
+// ---------------------------------------------------------------------------
+// Port mirror (legacy per-port request — inferred from GET, NOT the real
+// POST wire format; kept for backward compat)
+// ---------------------------------------------------------------------------
+
+/// Body for `POST /port_mirror.json` (legacy shape)
 /// **Confidence: speculative** (inferred from GET response)
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct PortMirrorRequest {
@@ -540,6 +562,7 @@ impl Serialize for TrunkPortEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
+        // Only the fields the official web UI form submits — no state
         if let Some(v) = self.port_type {
             map.serialize_entry(&format!("portTypeId_{}", self.port_id), &v)?;
         }
@@ -551,9 +574,6 @@ impl Serialize for TrunkPortEntry {
         }
         if let Some(v) = self.group_index {
             map.serialize_entry(&format!("Port_{}_grpInd", self.port_id), &v)?;
-        }
-        if let Some(v) = self.state {
-            map.serialize_entry("state", &v)?;
         }
         map.end()
     }

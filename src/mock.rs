@@ -548,44 +548,31 @@ impl MockSwitchClient {
         })
     }
 
-    /// `POST /port_mirror.json`
-    pub fn set_port_mirror(&self, request: &PortMirrorRequest) -> Result<WriteResponse> {
+    /// `POST /port_mirror.json` — confirmed flat wire format
+    pub fn set_port_mirror(&self, request: &PortMirrorWriteRequest) -> Result<WriteResponse> {
         self.check_session()?;
         self.log_write(
             "set_port_mirror",
             &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
         );
         let mut state = self.state.borrow_mut();
-        state.port_mirror.monitoring_port_id = request.monitoring_port_id.clone();
-        if let Some(ref e) = request.port_1 {
-            state.port_mirror.port_1 = e.clone();
-        }
-        if let Some(ref e) = request.port_2 {
-            state.port_mirror.port_2 = e.clone();
-        }
-        if let Some(ref e) = request.port_3 {
-            state.port_mirror.port_3 = e.clone();
-        }
-        if let Some(ref e) = request.port_4 {
-            state.port_mirror.port_4 = e.clone();
-        }
-        if let Some(ref e) = request.port_5 {
-            state.port_mirror.port_5 = e.clone();
-        }
-        if let Some(ref e) = request.port_6 {
-            state.port_mirror.port_6 = e.clone();
-        }
-        if let Some(ref e) = request.port_7 {
-            state.port_mirror.port_7 = e.clone();
-        }
-        if let Some(ref e) = request.port_8 {
-            state.port_mirror.port_8 = e.clone();
-        }
-        if let Some(ref e) = request.port_9 {
-            state.port_mirror.port_9 = e.clone();
-        }
-        if let Some(ref e) = request.port_10 {
-            state.port_mirror.port_10 = e.clone();
+        state.port_mirror.monitoring_port_id = request.mirroring_port_selection.clone();
+        let ingress_on = request.ingress_status == "1";
+        let egress_on = request.egress_status == "1";
+        for entry in state.port_mirror.ports_mut() {
+            let selected = request.mirrored_port_selection.contains(&entry.port_id);
+            entry.ingress_status = if selected && ingress_on {
+                "Enabled"
+            } else {
+                "Disabled"
+            }
+            .to_string();
+            entry.egress_status = if selected && egress_on {
+                "Enabled"
+            } else {
+                "Disabled"
+            }
+            .to_string();
         }
         Ok(WriteResponse {
             result: Some("success".to_string()),
@@ -1290,29 +1277,19 @@ mod tests {
     #[test]
     fn test_mock_port_mirror() {
         let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
-        let req = PortMirrorRequest {
-            port_num: "10".to_string(),
-            monitoring_port_id: "5".to_string(),
-            port_1: Some(PortMirrorEntry {
-                port_id: "1".to_string(),
-                ingress_status: "Enabled".to_string(),
-                egress_status: "Disabled".to_string(),
-            }),
-            port_2: None,
-            port_3: None,
-            port_4: None,
-            port_5: None,
-            port_6: None,
-            port_7: None,
-            port_8: None,
-            port_9: None,
-            port_10: None,
+        let req = PortMirrorWriteRequest {
+            ingress_status: "1".to_string(),
+            egress_status: "0".to_string(),
+            mirrored_port_selection: vec!["1".to_string()],
+            mirroring_port_selection: "5".to_string(),
         };
         client.set_port_mirror(&req).unwrap();
 
         let mirror = client.get_port_mirror().unwrap();
         assert_eq!(mirror.monitoring_port_id, "5");
         assert_eq!(mirror.port_1.ingress_status, "Enabled");
+        assert_eq!(mirror.port_1.egress_status, "Disabled");
+        assert_eq!(mirror.port_2.ingress_status, "Disabled");
     }
 
     #[test]

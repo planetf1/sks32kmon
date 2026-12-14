@@ -3086,36 +3086,20 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             .collect();
         let ing = ing.unwrap_or(cur_ing);
         let egr = egr.unwrap_or(cur_egr);
-        let mk_entry = |port: u32| PortMirrorEntry {
-            port_id: port.to_string(),
-            ingress_status: if ing.contains(&port) {
-                "Enabled"
-            } else {
-                "Disabled"
-            }
-            .to_string(),
-            egress_status: if egr.contains(&port) {
-                "Enabled"
-            } else {
-                "Disabled"
-            }
-            .to_string(),
-        };
-        let req = PortMirrorRequest {
-            port_num: "10".to_string(),
-            monitoring_port_id: monitor
+        // Confirmed flat wire format: global ingress/egress flag + source port list
+        let all_selected: Vec<String> = (1..=10u32)
+            .filter(|p| ing.contains(p) || egr.contains(p))
+            .map(|p| p.to_string())
+            .collect();
+        let ingress_flag = if ing.is_empty() { "0" } else { "1" };
+        let egress_flag = if egr.is_empty() { "0" } else { "1" };
+        let req = PortMirrorWriteRequest {
+            ingress_status: ingress_flag.to_string(),
+            egress_status: egress_flag.to_string(),
+            mirrored_port_selection: all_selected,
+            mirroring_port_selection: monitor
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| current.monitoring_port_id.clone()),
-            port_1: Some(mk_entry(1)),
-            port_2: Some(mk_entry(2)),
-            port_3: Some(mk_entry(3)),
-            port_4: Some(mk_entry(4)),
-            port_5: Some(mk_entry(5)),
-            port_6: Some(mk_entry(6)),
-            port_7: Some(mk_entry(7)),
-            port_8: Some(mk_entry(8)),
-            port_9: Some(mk_entry(9)),
-            port_10: Some(mk_entry(10)),
         };
         client.set_port_mirror(&req)?;
     } else if (35..=44).contains(&s) {
@@ -3143,46 +3127,15 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32
         };
-        let cur_type = get_num(&format!("portTypeId_{}", port_id));
-        let entry = TrunkPortEntry {
-            port_id,
-            port_type: if field.field_idx == 1 {
-                Some(trunk_type)
-            } else {
-                Some(cur_type)
-            },
-            port_priority: Some(if field.field_idx == 3 {
-                prio.clamp(1, 255)
-            } else {
-                get_num(&format!("portPriorityId_{}", port_id)).clamp(1, 255)
-            }),
-            lacp_timeout: Some(if field.field_idx == 4 {
-                timeout
-            } else {
-                get_num(&format!("lacpTimeoutId_{}", port_id))
-            }),
-            group_index: Some(if field.field_idx == 2 {
-                group
-            } else {
-                cur_raw
-                    .as_ref()
-                    .and_then(|r| r.get(format!("Port_{}_grpInd", port_id)))
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32
-            }),
-            state: Some(if field.field_idx == 1 {
-                if trunk_type == 2 {
-                    0
-                } else {
-                    1
-                }
-            } else {
-                get_num(&format!("Port_{}_state", port_id))
-            }),
-        };
+        let _cur_type = get_num(&format!("portTypeId_{}", port_id));
+        let sys_prio = client
+            .get_trunk_config()
+            .map(|t| t.system_priority)
+            .unwrap_or(32768);
+        // Build all 10 port entries, preserving current values, overriding target
         let mut req = TrunkConfigRequest {
             port_num: 10,
-            system_priority: 32768,
+            system_priority: sys_prio,
             port_1: None,
             port_2: None,
             port_3: None,
@@ -3194,18 +3147,49 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             port_9: None,
             port_10: None,
         };
-        match port_id {
-            1 => req.port_1 = Some(entry),
-            2 => req.port_2 = Some(entry),
-            3 => req.port_3 = Some(entry),
-            4 => req.port_4 = Some(entry),
-            5 => req.port_5 = Some(entry),
-            6 => req.port_6 = Some(entry),
-            7 => req.port_7 = Some(entry),
-            8 => req.port_8 = Some(entry),
-            9 => req.port_9 = Some(entry),
-            10 => req.port_10 = Some(entry),
-            _ => {}
+        for p in 1..=10u32 {
+            let is_target = p == port_id;
+            let entry = TrunkPortEntry {
+                port_id: p,
+                port_type: Some(if is_target && field.field_idx == 1 {
+                    trunk_type
+                } else {
+                    get_num(&format!("portTypeId_{}", p))
+                }),
+                port_priority: Some(if is_target && field.field_idx == 3 {
+                    prio.clamp(1, 255)
+                } else {
+                    get_num(&format!("portPriorityId_{}", p)).clamp(1, 255)
+                }),
+                lacp_timeout: Some(if is_target && field.field_idx == 4 {
+                    timeout
+                } else {
+                    get_num(&format!("lacpTimeoutId_{}", p))
+                }),
+                group_index: Some(if is_target && field.field_idx == 2 {
+                    group
+                } else {
+                    cur_raw
+                        .as_ref()
+                        .and_then(|r| r.get(format!("Port_{}_grpInd", p)))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u32
+                }),
+                state: None,
+            };
+            match p {
+                1 => req.port_1 = Some(entry),
+                2 => req.port_2 = Some(entry),
+                3 => req.port_3 = Some(entry),
+                4 => req.port_4 = Some(entry),
+                5 => req.port_5 = Some(entry),
+                6 => req.port_6 = Some(entry),
+                7 => req.port_7 = Some(entry),
+                8 => req.port_8 = Some(entry),
+                9 => req.port_9 = Some(entry),
+                10 => req.port_10 = Some(entry),
+                _ => {}
+            }
         }
         client.set_trunk_config(&req)?;
     } else if s == 45 {
