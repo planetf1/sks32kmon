@@ -899,6 +899,21 @@ pub fn run_tui(targets: &[SwitchTarget], mock: bool, initial_interval: Option<u6
                                 app.config_cursor = field_count.saturating_sub(1);
                             }
                         }
+                        // PageUp/PageDown/Home/End for fast navigation in config pane
+                        KeyCode::PageDown if app.active_pane == 2 => {
+                            let fc = config_field_count(&app);
+                            app.config_cursor = (app.config_cursor + 20).min(fc.saturating_sub(1));
+                        }
+                        KeyCode::PageUp if app.active_pane == 2 => {
+                            app.config_cursor = app.config_cursor.saturating_sub(20);
+                        }
+                        KeyCode::Home if app.active_pane == 2 => {
+                            app.config_cursor = 0;
+                        }
+                        KeyCode::End if app.active_pane == 2 => {
+                            let fc = config_field_count(&app);
+                            app.config_cursor = fc.saturating_sub(1);
+                        }
                         // In the Config pane ←/→ do nothing (tree navigation is
                         // ↑/↓ + Enter); switch switching in pane 2 is [ and ].
                         KeyCode::Char(']') if app.active_pane == 2 && app.switches.len() > 1 => {
@@ -3115,7 +3130,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
     let keys = if app.filter_mode {
         "FILTER: type to filter, Enter/Esc=done  |  ↑↓=line  Enter=expand/edit  [/]=switch  a=apply  s=save  b=backup  R=restore  Tab=pane  q=quit"
     } else {
-        "Keys: ↑↓=line  Enter=expand/edit (←/→/Tab=cycle options)  [/]=switch  /=filter  a=apply  s=save  b=backup  R=restore  Tab=pane  t=theme  q=quit"
+        "Keys: ↑↓=line PgUp/PgDn=±20 Home/End=jump  Enter=expand/edit (←/→/Tab=cycle)  [/]=switch  /=filter  a=apply  s=save  b=backup  R=restore  Tab=pane  t=theme  q=quit"
     };
     lines.push(Line::from(vec![Span::styled(
         keys,
@@ -3230,6 +3245,27 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
         rendered += 1;
         i += 1;
     }
+
+    // Scroll indicator: show position and whether more content exists
+    let total = fields.len();
+    let more_below = i < total;
+    let more_above = visible_start > 0;
+    let scroll_info = format!(
+        " {}-{}/{} {}{}",
+        visible_start + 1,
+        i,
+        total,
+        if more_above { "▲" } else { "" },
+        if more_below {
+            "▼ more below (↓ to scroll, PgDn to jump)"
+        } else {
+            ""
+        }
+    );
+    lines.push(Line::from(Span::styled(
+        scroll_info,
+        Style::default().fg(app.theme.dim()),
+    )));
 
     let p = Paragraph::new(lines).block(
         Block::default()
