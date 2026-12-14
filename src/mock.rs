@@ -484,20 +484,18 @@ impl MockSwitchClient {
             &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
         );
         let mut state = self.state.borrow_mut();
-        for req_port in &request.ports {
-            if let Some(mock_port) = state
-                .storm_control
-                .ports
-                .iter_mut()
-                .find(|p| p.port_id == req_port.port_id)
-            {
-                *mock_port = StormControlPort {
-                    port_id: req_port.port_id,
-                    sctrl_bcast: req_port.sctrl_bcast,
-                    sctrl_mcast: req_port.sctrl_mcast,
-                    sctrl_unucast: req_port.sctrl_unucast,
-                    sctrl_unmcast: req_port.sctrl_unmcast,
-                };
+        if let Some(mock_port) = state
+            .storm_control
+            .ports
+            .iter_mut()
+            .find(|p| p.port_id == request.port)
+        {
+            match request.storm_type.as_str() {
+                "broadcast" => mock_port.sctrl_bcast = if request.state == 1 { request.rate } else { 0 },
+                "multicast" => mock_port.sctrl_mcast = if request.state == 1 { request.rate } else { 0 },
+                "unicast" => mock_port.sctrl_unucast = if request.state == 1 { request.rate } else { 0 },
+                "unmcast" => mock_port.sctrl_unmcast = if request.state == 1 { request.rate } else { 0 },
+                _ => {}
             }
         }
         Ok(WriteResponse {

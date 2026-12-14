@@ -318,20 +318,15 @@ pub struct IgmpConfigRequest {
 // ---------------------------------------------------------------------------
 
 /// Body for `POST /storm_ctrl_cfg.json`
-/// **Confidence: speculative** (inferred from GET response)
+/// Confirmed against the official web UI (storm_control.html): the form posts
+/// flat fields, rate in **Mbps (1-1000)**, not the Kbps array shape the GET
+/// response suggests.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct StormControlRequest {
-    pub portnum: u32,
-    pub ports: Vec<StormControlPortRequest>,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct StormControlPortRequest {
-    pub port_id: u32,
-    pub sctrl_bcast: u32,
-    pub sctrl_mcast: u32,
-    pub sctrl_unucast: u32,
-    pub sctrl_unmcast: u32,
+    pub storm_type: String,   // broadcast | multicast | unicast | unmcast
+    pub port: u32,            // port number (web UI field name)
+    pub state: u32,           // 1 = enabled, 0 = disabled
+    pub rate: u32,            // Mbps, 1-1000
 }
 
 // ---------------------------------------------------------------------------

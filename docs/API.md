@@ -267,7 +267,18 @@ CLI: `set tag-vlan <vid> --tagged … --untagged … [--delete]`.
 }
 ```
 
-Values are rate limits in Kbps (0 = disabled).
+GET values are the per-port rates (0 = disabled). **POST is different from the
+GET shape** (confirmed against the official web UI, FW 2.0.0.3, 2026-12-14):
+one flat object per port+type, rate in **Mbps (1-1000)**:
+
+```json
+POST /storm_ctrl_cfg.json
+{"storm_type": "broadcast", "port": 7, "state": 1, "rate": 100}
+```
+
+`storm_type` is one of `broadcast|multicast|unicast|unmcast`; `state` 1=on/0=off.
+The device returns HTTP 400 for rate=0/state=0 and for the GET-shaped array
+body — disable is not accepted via this endpoint.
 
 ### 14. Port Mirror
 

@@ -254,16 +254,16 @@ pub enum SetCommand {
     Storm {
         /// Port number (1-10)
         port: u32,
-        /// Broadcast rate limit (Kbps, 0 to disable)
+        /// Broadcast rate limit (Mbps, 1-1000, 0 to disable)
         #[arg(long, default_value_t = 0)]
         broadcast: u32,
-        /// Multicast rate limit (Kbps)
+        /// Multicast rate limit (Mbps)
         #[arg(long, default_value_t = 0)]
         multicast: u32,
-        /// Unicast rate limit (Kbps)
+        /// Unicast rate limit (Mbps)
         #[arg(long, default_value_t = 0)]
         unicast: u32,
-        /// Unknown multicast rate limit (Kbps)
+        /// Unknown multicast rate limit (Mbps)
         #[arg(long, default_value_t = 0)]
         unmcast: u32,
     },
@@ -1760,40 +1760,49 @@ fn cmd_storm_set(
     if !(1..=10).contains(&port) {
         anyhow::bail!("Invalid port number: {}. Must be 1–10.", port);
     }
-    let request = StormControlRequest {
-        portnum: 10,
-        ports: vec![StormControlPortRequest {
-            port_id: port,
-            sctrl_bcast: broadcast,
-            sctrl_mcast: multicast,
-            sctrl_unucast: unicast,
-            sctrl_unmcast: unmcast,
-        }],
-    };
+    // Official UI posts one flat request per storm type (rate in Mbps, 1-1000).
+    let types = [
+        ("broadcast", broadcast),
+        ("multicast", multicast),
+        ("unicast", unicast),
+        ("unmcast", unmcast),
+    ];
+    // Device 400s on rate=0/state=0, so only send types with a non-zero rate.
+    let requests: Vec<StormControlRequest> = types
+        .iter()
+        .filter(|(_, rate)| *rate > 0)
+        .map(|(t, rate)| StormControlRequest {
+            storm_type: t.to_string(),
+            port,
+            state: 1,
+            rate: *rate,
+        })
+        .collect();
+    if requests.is_empty() {
+        anyhow::bail!("All rates are 0; the device rejects rate=0 (cannot disable via this endpoint)");
+    }
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&request)?);
+        println!("{}", serde_json::to_string_pretty(&requests)?);
         return Ok(());
     }
 
     if client.is_mock() {
         println!(
-            " {} Port {} storm control: bcast={}, mcast={}, ucast={}, unmcast={} (Kbps)",
+            " {} Port {} storm control (Mbps): bcast={}, mcast={}, ucast={}, unmcast={}",
             "◌ MOCK".yellow(),
-            port,
-            broadcast,
-            multicast,
-            unicast,
-            unmcast
+            port, broadcast, multicast, unicast, unmcast
         );
     }
 
-    let resp = client.set_storm_control(&request)?;
-    if resp.is_success() {
-        println!("  {} Storm control updated for Port {}", "✓".green(), port);
-    } else {
-        println!("  {} Failed to update storm control", "✗".red());
+    for req in &requests {
+        let resp = client.set_storm_control(req)?;
+        if !resp.is_success() {
+            println!("  {} Failed to update storm control", "✗".red());
+            return Ok(());
+        }
     }
+    println!("  {} Storm control updated for Port {}", "✓".green(), port);
     Ok(())
 }
 

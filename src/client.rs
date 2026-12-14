@@ -441,22 +441,22 @@ impl SwitchClient {
             report_flood: Some(igmp.report_flood.clone()),
         })?;
 
-        // 5. Storm control
-        self.set_storm_control(&StormControlRequest {
-            portnum: snapshot.storm_control.portnum,
-            ports: snapshot
-                .storm_control
-                .ports
-                .iter()
-                .map(|p| StormControlPortRequest {
-                    port_id: p.port_id,
-                    sctrl_bcast: p.sctrl_bcast,
-                    sctrl_mcast: p.sctrl_mcast,
-                    sctrl_unucast: p.sctrl_unucast,
-                    sctrl_unmcast: p.sctrl_unmcast,
-                })
-                .collect(),
-        })?;
+        // 5. Storm control (device takes one flat request per port+type, Mbps)
+        for p in &snapshot.storm_control.ports {
+            for (t, rate) in [
+                ("broadcast", p.sctrl_bcast),
+                ("multicast", p.sctrl_mcast),
+                ("unicast", p.sctrl_unucast),
+                ("unmcast", p.sctrl_unmcast),
+            ] {
+                self.set_storm_control(&StormControlRequest {
+                    storm_type: t.to_string(),
+                    port: p.port_id,
+                    state: u32::from(rate > 0),
+                    rate: rate,
+                })?;
+            }
+        }
 
         // 6. Port mirror
         self.set_port_mirror(&port_mirror_response_to_request(&snapshot.port_mirror))?;

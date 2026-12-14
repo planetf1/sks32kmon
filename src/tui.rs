@@ -3044,31 +3044,17 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
                 sctrl_unmcast: 0,
             });
         let v: u32 = val.parse().unwrap_or(0);
+        let storm_type = match field.field_idx {
+            1 => "broadcast",
+            2 => "multicast",
+            3 => "unicast",
+            _ => "unmcast",
+        };
         let req = StormControlRequest {
-            portnum: 10,
-            ports: vec![StormControlPortRequest {
-                port_id,
-                sctrl_bcast: if field.field_idx == 1 {
-                    v
-                } else {
-                    p.sctrl_bcast
-                },
-                sctrl_mcast: if field.field_idx == 2 {
-                    v
-                } else {
-                    p.sctrl_mcast
-                },
-                sctrl_unucast: if field.field_idx == 3 {
-                    v
-                } else {
-                    p.sctrl_unucast
-                },
-                sctrl_unmcast: if field.field_idx == 4 {
-                    v
-                } else {
-                    p.sctrl_unmcast
-                },
-            }],
+            storm_type: storm_type.to_string(),
+            port: port_id,
+            state: u32::from(v > 0),
+            rate: v,
         };
         client.set_storm_control(&req)?;
     } else if s == 34 {
