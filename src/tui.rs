@@ -1799,6 +1799,8 @@ struct ConfigField {
     is_header: bool,
     section_idx: usize,
     field_idx: usize,
+    /// Hint shown while editing this field — describes allowable values.
+    hint: String,
 }
 
 /// field_idx sentinel for read-only status lines (Enter does nothing on them).
@@ -1825,6 +1827,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     if let Some(i) = info {
         fields.push(ConfigField {
@@ -1833,6 +1836,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 1,
+            hint: String::new(),
         });
     }
     s += 1;
@@ -1845,6 +1849,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     if let Some(n) = &net {
         let dhcp = if n.dhcp_enabled == "1" {
@@ -1858,6 +1863,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 1,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Netmask".into(),
@@ -1865,6 +1871,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 2,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Gateway".into(),
@@ -1872,6 +1879,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 3,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  DNS".into(),
@@ -1879,6 +1887,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 4,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Mode".into(),
@@ -1886,6 +1895,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 5,
+            hint: String::new(),
         });
     }
     s += 1;
@@ -1899,6 +1909,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: true,
             section_idx: s,
             field_idx: 0,
+            hint: String::new(),
         });
         if let Some(ps) = ports {
             let port_list = ps.ports();
@@ -1910,6 +1921,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 1,
+                    hint: String::new(),
                 });
                 fields.push(ConfigField {
                     label: "  Speed".into(),
@@ -1917,6 +1929,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 2,
+                    hint: String::new(),
                 });
                 fields.push(ConfigField {
                     label: "  Flow Ctrl".into(),
@@ -1924,6 +1937,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 3,
+                    hint: String::new(),
                 });
                 // Read-only live state (field_idx >= 400 = read-only):
                 // negotiated link speed, EEE status, SFP+ extras (ports 9/10)
@@ -1933,6 +1947,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 400,
+                    hint: String::new(),
                 });
                 let eee = match p.eee_status.as_str() {
                     "eee_active" => "Active",
@@ -1945,6 +1960,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 401,
+                    hint: String::new(),
                 });
                 if port_id >= 9 {
                     // SFP+ ports carry extra fields in the raw JSON
@@ -1966,6 +1982,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                         is_header: false,
                         section_idx: s,
                         field_idx: 406,
+                        hint: String::new(),
                     });
                 }
                 // Read-only packet counters from port_statistics.json
@@ -1994,6 +2011,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                         is_header: false,
                         section_idx: s,
                         field_idx: 402 + idx,
+                        hint: String::new(),
                     }
                 };
                 fields.push(cnt(0, "  Tx Good"));
@@ -2014,6 +2032,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: true,
             section_idx: s,
             field_idx: 0,
+            hint: String::new(),
         });
         if let Some(v) = &vlan {
             let vlan_list = v.ports();
@@ -2025,6 +2044,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 1,
+                    hint: String::new(),
                 });
                 let ft = match e.frame_type {
                     0 => "All",
@@ -2038,6 +2058,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 2,
+                    hint: String::new(),
                 });
             }
         }
@@ -2052,6 +2073,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     if let Some(st) = &stp {
         let state = if st.stp_enable == "1" {
@@ -2065,6 +2087,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 1,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Mode".into(),
@@ -2072,6 +2095,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 2,
+            hint: String::new(),
         });
         // Per-port rows (expandable in the view): field_idx 100+port is the
         // row; sub-fields use 200+port (Edge), 300+port (Cost), READ_ONLY (Status)
@@ -2111,6 +2135,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 100 + port as usize,
+                hint: String::new(),
             });
         }
     }
@@ -2124,6 +2149,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     if let Some(ig) = &igmp {
         let onoff = |v: &str| if v == "on" { "On" } else { "Off" };
@@ -2133,6 +2159,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 1,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Fast Leave".into(),
@@ -2140,6 +2167,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 2,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Report Flood".into(),
@@ -2147,6 +2175,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 3,
+            hint: String::new(),
         });
     }
     // IGMP querier/router entries (read-only summary)
@@ -2162,6 +2191,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: READ_ONLY_FIELD,
+        hint: String::new(),
     });
     let r_count = current
         .igmp_router_raw
@@ -2175,6 +2205,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: READ_ONLY_FIELD,
+        hint: String::new(),
     });
     s += 1;
 
@@ -2187,6 +2218,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: true,
             section_idx: s,
             field_idx: 0,
+            hint: String::new(),
         });
         if let Some(sc) = &storm {
             if let Some(p) = sc.ports.iter().find(|p| p.port_id == port_id) {
@@ -2196,6 +2228,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 1,
+                    hint: String::new(),
                 });
                 fields.push(ConfigField {
                     label: "  Multicast".into(),
@@ -2203,6 +2236,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 2,
+                    hint: String::new(),
                 });
                 fields.push(ConfigField {
                     label: "  Unicast".into(),
@@ -2210,6 +2244,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 3,
+                    hint: String::new(),
                 });
                 fields.push(ConfigField {
                     label: "  UnMcast".into(),
@@ -2217,6 +2252,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: false,
                     section_idx: s,
                     field_idx: 4,
+                    hint: String::new(),
                 });
             }
         }
@@ -2231,6 +2267,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     if let Some(m) = &mirror {
         fields.push(ConfigField {
@@ -2239,6 +2276,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 1,
+            hint: String::new(),
         });
         let src = |key: &str| -> String {
             m.ports()
@@ -2258,6 +2296,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 2,
+            hint: String::new(),
         });
         fields.push(ConfigField {
             label: "  Src Egress".into(),
@@ -2265,6 +2304,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: false,
             section_idx: s,
             field_idx: 3,
+            hint: String::new(),
         });
     }
     s += 1;
@@ -2278,6 +2318,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             is_header: true,
             section_idx: s,
             field_idx: 0,
+            hint: String::new(),
         });
         if let Some(t) = &trunk {
             let raw = &t.raw;
@@ -2303,6 +2344,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 1,
+                hint: String::new(),
             });
             fields.push(ConfigField {
                 label: "  Group".into(),
@@ -2310,6 +2352,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 2,
+                hint: String::new(),
             });
             let prio_val = raw
                 .get(&port_key)
@@ -2327,6 +2370,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 3,
+                hint: String::new(),
             });
             fields.push(ConfigField {
                 label: "  LACP Timeout".into(),
@@ -2334,6 +2378,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 4,
+                hint: String::new(),
             });
         }
         s += 1;
@@ -2348,6 +2393,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     let lp_enabled = lp.map(|c| c.detect_enable == "1").unwrap_or(false);
     fields.push(ConfigField {
@@ -2356,6 +2402,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 1,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Interval (s)".into(),
@@ -2365,6 +2412,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 2,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Recover (s)".into(),
@@ -2374,6 +2422,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 3,
+        hint: String::new(),
     });
     // Read-only per-port loop-violation status from port_loop_status.json
     let viol = current.loop_status.as_ref().map(|ls| {
@@ -2394,6 +2443,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: READ_ONLY_FIELD,
+        hint: String::new(),
     });
     s += 1;
 
@@ -2404,6 +2454,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: true,
         section_idx: s,
         field_idx: 0,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Clear Statistics".into(),
@@ -2411,6 +2462,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 1,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Clear MAC Table".into(),
@@ -2418,6 +2470,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 2,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Save Config".into(),
@@ -2425,6 +2478,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 3,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Factory Reset".into(),
@@ -2432,6 +2486,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 4,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Reboot".into(),
@@ -2439,6 +2494,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 5,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Change Password".into(),
@@ -2446,6 +2502,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 6,
+        hint: String::new(),
     });
     fields.push(ConfigField {
         label: "  Clear Static MAC".into(),
@@ -2453,6 +2510,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 7,
+        hint: String::new(),
     });
     s += 1;
 
@@ -2468,6 +2526,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: true,
                 section_idx: s,
                 field_idx: 0,
+                hint: String::new(),
             });
             fields.push(ConfigField {
                 label: "  Tagged Ports".into(),
@@ -2482,6 +2541,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 1,
+                hint: String::new(),
             });
             fields.push(ConfigField {
                 label: "  Untagged Ports".into(),
@@ -2496,6 +2556,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
                 is_header: false,
                 section_idx: s,
                 field_idx: 2,
+                hint: String::new(),
             });
             s += 1;
         }
@@ -2518,13 +2579,112 @@ fn port_of_label(label: &str) -> Option<u32> {
 
 fn config_field_at(app: &TuiApp, idx: usize) -> ConfigField {
     let fields = visible_config_fields(app);
-    fields.into_iter().nth(idx).unwrap_or(ConfigField {
+    let mut f = fields.into_iter().nth(idx).unwrap_or(ConfigField {
         label: "─".into(),
         value: String::new(),
         is_header: true,
         section_idx: 0,
         field_idx: 0,
-    })
+        hint: String::new(),
+    });
+    if f.hint.is_empty() {
+        f.hint = hint_for_field(f.section_idx, f.field_idx, &f.label).to_string();
+    }
+    f
+}
+
+/// Return a hint describing allowable values for a config field, based on its
+/// section and field index. Returns empty string for read-only/unknown fields.
+fn hint_for_field(section_idx: usize, field_idx: usize, label: &str) -> &'static str {
+    // Port sections (2-11): per-port settings
+    if (2..=11).contains(&section_idx) {
+        match field_idx {
+            1 => return "Enabled | Disabled",
+            2 => return "Auto | 100 | 1000 | 2500",
+            3 => return "On | Off",
+            401 => return "On | Off  (EEE)",
+            402..=410 => return "", // read-only counters
+            _ => return "",
+        }
+    }
+    // Storm per-port sections (24-33)
+    if (24..=33).contains(&section_idx) {
+        return "Mbps 1-1000, 0=off";
+    }
+    // Trunk per-port sections (35-44)
+    if (35..=44).contains(&section_idx) {
+        return match field_idx {
+            1 => "static | lacp | none",
+            2 => "0-15",
+            3 => "1-255",
+            4 => "0=long | 1=short",
+            _ => "",
+        };
+    }
+    // VLAN per-port sections (12-21)
+    if (12..=21).contains(&section_idx) {
+        match field_idx {
+            1 => return "1-4094",
+            2 => return "All | Tagged | Untagged",
+            _ => return "",
+        }
+    }
+    match section_idx {
+        0 => "", // System description (free text)
+        1 => match field_idx {
+            // Network
+            1 => "IPv4 address",
+            2 => "netmask e.g. 255.255.255.0",
+            3 => "IPv4 gateway",
+            4 => "DNS server IP",
+            5 => "DHCP | Static",
+            _ => "",
+        },
+        22 => match field_idx {
+            // STP
+            1 => "enable | disable",
+            2 => "stp | rstp",
+            100..=110 => "",         // per-port rows (expand for edge/cost)
+            200..=210 => "on | off", // per-port Edge
+            300..=310 => "1-200000000 | auto", // per-port Cost
+            _ => "",
+        },
+        23 => match field_idx {
+            // IGMP
+            1..=3 => "on | off",
+            _ => "",
+        },
+        34 => match field_idx {
+            // Mirror
+            1 => "0-10 (0=disable)",
+            2 | 3 => "comma-separated ports e.g. 1,3,5",
+            _ => "",
+        },
+        45 => match field_idx {
+            // Loop Protection
+            1 => "on | off",
+            2 => "seconds",
+            3 => "seconds",
+            _ => "",
+        },
+        46 => match field_idx {
+            // Management
+            4 | 5 => "yes",
+            6 => "new password",
+            _ => "",
+        },
+        _ => {
+            if label.starts_with("── VLAN ") {
+                match field_idx {
+                    1 => "comma-separated ports e.g. 2,7,8",
+                    2 => "comma-separated ports e.g. 3,6",
+                    _ => "",
+                }
+            } else {
+                ""
+            }
+        }
+    }
 }
 
 // Port attribute order for the merged Ports table. Each cell keeps the
@@ -2604,6 +2764,7 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                     is_header: true,
                     section_idx: 2,
                     field_idx: 0,
+                    hint: String::new(),
                 });
                 if app.collapsed.contains(&2) {
                     continue;
@@ -2654,6 +2815,7 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                             is_header: false,
                             section_idx: 2,
                             field_idx: 0, // 0 marks a port row (cells use field_idx 1-3)
+                            hint: String::new(),
                         });
                     }
                     // Expanded port: its settings as editable sub-lines
@@ -2677,6 +2839,7 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                                         is_header: false,
                                         section_idx: sidx,
                                         field_idx: fidx,
+                                        hint: String::new(),
                                     }
                                 }
                             };
@@ -2771,6 +2934,7 @@ fn visible_config_fields(app: &TuiApp) -> Vec<ConfigField> {
                         is_header: false,
                         section_idx: 22,
                         field_idx: fidx,
+                        hint: String::new(),
                     });
                 }
             }
@@ -2853,6 +3017,18 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
             ),
         ]));
     } else if app.editing {
+        let hint = config_field_at(app, app.config_cursor).hint.clone();
+        let hint_span = if hint.is_empty() {
+            Span::styled(
+                "  [Enter=commit Esc=cancel]",
+                Style::default().fg(app.theme.dim()),
+            )
+        } else {
+            Span::styled(
+                format!("  [{}]  [Enter=commit Esc=cancel]", hint),
+                Style::default().fg(app.theme.warn()),
+            )
+        };
         lines.push(Line::from(vec![
             Span::styled(" EDITING: ", Style::default().fg(app.theme.warn())),
             Span::styled(
@@ -2861,10 +3037,7 @@ fn render_config_pane(f: &mut Frame, app: &TuiApp, area: Rect) {
                     .fg(app.theme.fg())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                "  [Enter=commit Esc=cancel]",
-                Style::default().fg(app.theme.dim()),
-            ),
+            hint_span,
         ]));
     } else {
         lines.push(Line::from(""));
@@ -4183,5 +4356,59 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::hint_for_field;
+
+    #[test]
+    fn test_port_hints() {
+        assert_eq!(hint_for_field(5, 1, "  Status"), "Enabled | Disabled");
+        assert_eq!(hint_for_field(5, 2, "  Speed"), "Auto | 100 | 1000 | 2500");
+        assert_eq!(hint_for_field(5, 3, "  Flow Ctrl"), "On | Off");
+        assert_eq!(hint_for_field(5, 401, "  EEE"), "On | Off  (EEE)");
+    }
+
+    #[test]
+    fn test_vlan_hints() {
+        assert_eq!(hint_for_field(15, 1, "  PVID"), "1-4094");
+        assert_eq!(
+            hint_for_field(15, 2, "  Frame Type"),
+            "All | Tagged | Untagged"
+        );
+    }
+
+    #[test]
+    fn test_network_hints() {
+        assert_eq!(hint_for_field(1, 1, "  IP Address"), "IPv4 address");
+        assert_eq!(hint_for_field(1, 5, "  DHCP"), "DHCP | Static");
+    }
+
+    #[test]
+    fn test_stp_hints() {
+        assert_eq!(hint_for_field(22, 1, "  Action"), "enable | disable");
+        assert_eq!(hint_for_field(22, 2, "  Mode"), "stp | rstp");
+        assert_eq!(hint_for_field(22, 201, "  P1 Edge"), "on | off");
+    }
+
+    #[test]
+    fn test_management_hints() {
+        assert_eq!(hint_for_field(46, 4, "  Factory Reset"), "yes");
+        assert_eq!(hint_for_field(46, 6, "  Change Password"), "new password");
+    }
+
+    #[test]
+    fn test_storm_trunk_hints() {
+        assert_eq!(
+            hint_for_field(24, 1, "  P1 Storm Bcast"),
+            "Mbps 1-1000, 0=off"
+        );
+        assert_eq!(
+            hint_for_field(35, 1, "  P1 Trunk Type"),
+            "static | lacp | none"
+        );
+        assert_eq!(hint_for_field(35, 3, "  P1 Trunk Priority"), "1-255");
     }
 }
