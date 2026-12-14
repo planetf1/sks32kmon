@@ -1685,6 +1685,56 @@ fn cmd_port_set(
         });
     }
 
+    // SFP+ ports (9-10) use a different endpoint with flat array format
+    if (9..=10).contains(&port) {
+        let cur = client.get_port_settings().ok();
+        let cur_port = cur
+            .as_ref()
+            .and_then(|ps| ps.ports().get((port - 1) as usize).cloned());
+        let get_cfg = |key: &str| -> String {
+            cur_port
+                .as_ref()
+                .and_then(|p| p.raw.get(key))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Auto")
+                .to_string()
+        };
+        let ext_req = ExtPortSettingRequest::single_port(
+            port,
+            settings
+                .port_status
+                .as_deref()
+                .unwrap_or(&get_cfg("Port_Status")),
+            settings
+                .spd_duplex_cfg
+                .as_deref()
+                .unwrap_or(&get_cfg("Spd_Duplex_Cfg")),
+            settings
+                .flow_ctrl_cfg
+                .as_deref()
+                .unwrap_or(&get_cfg("Flow_Ctrl_Cfg")),
+        )?;
+        if json {
+            println!("{}", serde_json::to_string_pretty(&ext_req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} SFP+ Port {}: applying {}",
+                "◌ MOCK".yellow(),
+                port.to_string().cyan(),
+                describe_port_changes(status, speed, flow)
+            );
+        }
+        let resp = client.set_ext_port_settings(&ext_req)?;
+        if resp.is_success() {
+            println!("  {} SFP+ Port {} settings updated", "✓".green(), port);
+        } else {
+            println!("  {} Failed to update SFP+ port settings", "✗".red());
+        }
+        return Ok(());
+    }
+
     let request = PortSettingsApplyRequest::single_port(port, settings)
         .context("Failed to build port settings request")?;
 

@@ -394,6 +394,8 @@ SSE format (same `data:` lines as the full MAC table), filtered by query params.
 }
 ```
 
+`set port 9 --status enabled --speed auto` automatically routes to this endpoint.
+
 ---
 
 ## Write Endpoints (Phase 2 — Implemented)

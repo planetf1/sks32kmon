@@ -290,6 +290,12 @@ impl SwitchClient {
         self.post_json("apply_user_port_setting.json", &body)
     }
 
+    /// Apply SFP+ extended port settings — `POST /apply_ext_port_setting.json`
+    pub fn set_ext_port_settings(&self, request: &ExtPortSettingRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("apply_ext_port_setting.json", &body)
+    }
+
     /// Update IPv4 network settings — `POST /network_settings_ipv4.json`
     /// **Confidence: likely** (inferred from GET response)
     pub fn set_network_settings(&self, request: &NetworkSettingsRequest) -> Result<WriteResponse> {
@@ -1204,5 +1210,26 @@ mod wire_format_tests {
         assert_eq!(v["Port_7"]["portPriorityId_7"], 200);
         assert_eq!(v["Port_7"]["Port_7_grpInd"], 3);
         assert!(v.get("Port_1").is_none());
+    }
+}
+
+#[cfg(test)]
+mod ext_port_tests {
+    use super::*;
+
+    #[test]
+    fn test_ext_port_setting_wire_format() {
+        let req = ExtPortSettingRequest::single_port(9, "Enabled", "Auto", "On").unwrap();
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["port_sts"], serde_json::json!(["Enabled"]));
+        assert_eq!(v["port_spd_duplex"], serde_json::json!(["Auto"]));
+        assert_eq!(v["flow_ctrl"], serde_json::json!(["On"]));
+        assert_eq!(v["mode"], serde_json::json!([0]));
+        assert_eq!(v["port_list"], serde_json::json!(["9"]));
+    }
+
+    #[test]
+    fn test_ext_port_rejects_non_sfp() {
+        assert!(ExtPortSettingRequest::single_port(5, "Enabled", "Auto", "On").is_err());
     }
 }

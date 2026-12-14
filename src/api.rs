@@ -254,6 +254,14 @@ impl ApiClient {
         }
     }
 
+    /// `POST /apply_ext_port_setting.json` — SFP+ port settings (9-10)
+    pub fn set_ext_port_settings(&self, request: &ExtPortSettingRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.set_ext_port_settings(request),
+            ApiClient::Mock(c) => c.set_ext_port_settings(request),
+        }
+    }
+
     /// `POST /network_settings_ipv4.json` — update IPv4 settings
     pub fn set_network_settings(&self, request: &NetworkSettingsRequest) -> Result<WriteResponse> {
         match self {

@@ -47,6 +47,8 @@ struct SwitchData {
     tag_vlan: Option<TagVlanResponse>,
     stp_config: Option<StpConfig>,
     igmp_config: Option<IgmpConfig>,
+    igmp_querier_raw: Option<serde_json::Value>,
+    igmp_router_raw: Option<serde_json::Value>,
     storm_control: Option<StormControlResponse>,
     port_mirror: Option<PortMirrorResponse>,
     trunk_config: Option<TrunkConfigResponse>,
@@ -97,6 +99,8 @@ impl SwitchData {
             tag_vlan: None,
             stp_config: None,
             igmp_config: None,
+            igmp_querier_raw: None,
+            igmp_router_raw: None,
             loop_protection_config: None,
             loop_status: None,
             static_mac_entries: None,
@@ -329,6 +333,16 @@ impl SwitchData {
                     fetch_cfg!(tag_vlan, self.client.get_tag_vlan(), "Tag VLAN");
                     fetch_cfg!(stp_config, self.client.get_stp_config(), "STP");
                     fetch_cfg!(igmp_config, self.client.get_igmp_config(), "IGMP");
+                    fetch_cfg!(
+                        igmp_querier_raw,
+                        self.client.get_igmp_querier(),
+                        "IGMP querier"
+                    );
+                    fetch_cfg!(
+                        igmp_router_raw,
+                        self.client.get_igmp_routers(),
+                        "IGMP router"
+                    );
                     fetch_cfg!(
                         storm_control,
                         self.client.get_storm_control(),
@@ -2135,6 +2149,33 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             field_idx: 3,
         });
     }
+    // IGMP querier/router entries (read-only summary)
+    let q_count = current
+        .igmp_querier_raw
+        .as_ref()
+        .and_then(|v| v.get("total_entries"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    fields.push(ConfigField {
+        label: "  Querier entries".into(),
+        value: q_count.to_string(),
+        is_header: false,
+        section_idx: s,
+        field_idx: READ_ONLY_FIELD,
+    });
+    let r_count = current
+        .igmp_router_raw
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .map(|o| o.len())
+        .unwrap_or(0);
+    fields.push(ConfigField {
+        label: "  Static router ports".into(),
+        value: r_count.to_string(),
+        is_header: false,
+        section_idx: s,
+        field_idx: READ_ONLY_FIELD,
+    });
     s += 1;
 
     // --- Storm Control (per port) ---
@@ -2398,6 +2439,20 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
         is_header: false,
         section_idx: s,
         field_idx: 5,
+    });
+    fields.push(ConfigField {
+        label: "  Change Password".into(),
+        value: "[Enter, type new password]".to_string(),
+        is_header: false,
+        section_idx: s,
+        field_idx: 6,
+    });
+    fields.push(ConfigField {
+        label: "  Clear Static MAC".into(),
+        value: "[Enter to clear]".to_string(),
+        is_header: false,
+        section_idx: s,
+        field_idx: 7,
     });
     s += 1;
 
@@ -3242,6 +3297,14 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             }
             5 if val.to_lowercase().trim() == "yes" => {
                 client.reboot()?;
+            }
+            6 => {
+                if !val.is_empty() {
+                    client.set_password(&val)?;
+                }
+            }
+            7 => {
+                client.clear_static_mac()?;
             }
             _ => {}
         }

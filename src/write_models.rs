@@ -145,6 +145,50 @@ impl PortSettingsApplyRequest {
 }
 
 // ---------------------------------------------------------------------------
+// SFP+ extended port settings (ports 9-10)
+// ---------------------------------------------------------------------------
+
+/// Body for `POST /apply_ext_port_setting.json` — optical/SFP+ ports.
+/// Confirmed flat format from official web UI (FW 2.0.0.3):
+/// arrays for each field, one entry per selected port.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct ExtPortSettingRequest {
+    #[serde(rename = "port_sts")]
+    pub port_sts: Vec<String>,
+    #[serde(rename = "port_spd_duplex")]
+    pub port_spd_duplex: Vec<String>,
+    #[serde(rename = "flow_ctrl")]
+    pub flow_ctrl: Vec<String>,
+    pub mode: Vec<u32>,
+    #[serde(rename = "port_list")]
+    pub port_list: Vec<String>,
+}
+
+impl ExtPortSettingRequest {
+    /// Build a request for a single SFP+ port (9 or 10).
+    pub fn single_port(
+        port_id: u32,
+        status: &str,
+        speed: &str,
+        flow: &str,
+    ) -> Result<Self, anyhow::Error> {
+        if !(9..=10).contains(&port_id) {
+            anyhow::bail!(
+                "Ext port settings only apply to SFP+ ports 9-10, got {}",
+                port_id
+            );
+        }
+        Ok(Self {
+            port_sts: vec![status.to_string()],
+            port_spd_duplex: vec![speed.to_string()],
+            flow_ctrl: vec![flow.to_string()],
+            mode: vec![0],
+            port_list: vec![port_id.to_string()],
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Network settings
 // ---------------------------------------------------------------------------
 

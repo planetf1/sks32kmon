@@ -410,6 +410,17 @@ impl MockSwitchClient {
     }
 
     /// `POST /apply_user_port_setting.json`
+    pub fn set_ext_port_settings(&self, request: &ExtPortSettingRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write(
+            "set_ext_port_settings",
+            &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
+        );
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
     pub fn set_port_settings(&self, request: &PortSettingsApplyRequest) -> Result<WriteResponse> {
         self.check_session()?;
         self.log_write(
