@@ -2304,7 +2304,7 @@ fn cmd_trunk_set(
         entries.push(TrunkPortEntry {
             port_id: p,
             port_type: if is_target {
-                mapped_type
+                mapped_type.or_else(|| cur_get(p, &format!("portTypeId_{}", p)))
             } else {
                 cur_get(p, &format!("portTypeId_{}", p))
             },
