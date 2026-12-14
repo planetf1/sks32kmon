@@ -316,6 +316,49 @@ body — disable is not accepted via this endpoint.
 
 Response format TBD (not yet captured).
 
+### 17. Loop Protection Raw Config
+
+**`GET /port_lock_cfg.json`**
+
+```json
+{
+  "PortNum": "10",
+  "Port_N": { "Violdetd_N": "..." },
+  "cPrev": "on",
+  "detect_enable": "1",
+  "time_interval": "10"
+}
+```
+
+### 18. IGMP Querier Entries
+
+**`GET /igmp_query_config.json`** — IGMP querier (static query source) entries.
+
+### 19. IGMP Static Router Ports
+
+**`GET /igmp_rp_config.json`** — statically configured multicast router ports.
+
+### 20. EEE (Energy-Efficient Ethernet)
+
+**`GET /eee_config.json`**
+
+```json
+{
+  "Idx_0": { "eee_enable": "off", "eee_active": "Inactive" },
+  "Idx_1": { "eee_enable": "off", "eee_active": "Inactive" }
+}
+```
+
+`Idx_N` corresponds to port N+1 (Idx_0 = P1 … Idx_9 = P10).
+
+### 21. VLAN ID List
+
+**`GET /get_vlan_list.json`**
+
+```json
+{ "vlan_ids": ["1", "20"] }
+```
+
 ---
 
 ## Write Endpoints (Phase 2 — Implemented)
@@ -337,7 +380,16 @@ Response format TBD (not yet captured).
 | `POST /port_mirror.json` | POST | Mirror destination + per-port source settings |
 | `POST /stp.json` | POST | STP enable/disable + per-port edge |
 | `POST /port_trunk_cfg.json` | POST | Trunk type, group, priority per-port |
-| `POST /port_lock_cfg.json` | POST | Loop protection enable, interval, recovery |
+| `POST /port_lock_cfg.json` | POST | Loop protection (`loop_stp_sel`, `detect_enable`, `time_interval`, `cPrev`) |
+| `POST /igmp_query_config.json` | POST | Add IGMP querier (`vlan_id`, `igmp_version`, `protocol_type`, `query_ip`) |
+| `POST /igmp_query_del_config.json` | POST | Delete IGMP querier (`vlan_id`, `igmp_version`, `query_ip`) |
+| `POST /igmp_rp_config.json` | POST | Add static router port (`vlan_id`, `port_id`) |
+| `POST /igmp_rp_del_config.json` | POST | Delete static router port (`vlan_id`, `port_id`) |
+| `POST /eee_config.json` | POST | EEE per-port toggle (`Idx_<n>`: `{eee_enable: "on"/"off"}`) |
+| `POST /user_ac_cfg.json` | POST | Change password (all fields md5 hex: `usr`, `new_pwd`, `cur_pwd`) |
+| `POST /mac_add_static_mac_entries.json` | POST | Add static MAC (`mac_txt`, `port_id_text`, `fid_text`) |
+| `POST /mac_delete_static_mac_entries.json` | POST | Delete static MAC (`mac_addr_txt`, `vlan_text`) |
+| `POST /mac_clear_static_mac_entries.json` | POST | Clear all static MACs (`{}`) |
 | `GET /config/download` | GET | Download config backup (binary) |
 | `POST /config/upload` | POST | Upload/restore config (multipart) |
 

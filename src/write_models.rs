@@ -323,10 +323,10 @@ pub struct IgmpConfigRequest {
 /// response suggests.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct StormControlRequest {
-    pub storm_type: String,   // broadcast | multicast | unicast | unmcast
-    pub port: u32,            // port number (web UI field name)
-    pub state: u32,           // 1 = enabled, 0 = disabled
-    pub rate: u32,            // Mbps, 1-1000
+    pub storm_type: String, // broadcast | multicast | unicast | unmcast
+    pub port: u32,          // port number (web UI field name)
+    pub state: u32,         // 1 = enabled, 0 = disabled
+    pub rate: u32,          // Mbps, 1-1000
 }
 
 // ---------------------------------------------------------------------------
@@ -563,13 +563,20 @@ impl Serialize for TrunkPortEntry {
 // Loop protection config
 // ---------------------------------------------------------------------------
 
-/// Body for `POST /port_lock_cfg.json`
-/// **Confidence: speculative**
+/// Body for `POST /port_lock_cfg.json` — loop protection.
+/// All fields optional; the UI sends the full GET snapshot plus overrides.
+/// Confirmed wire format (FW 2.0.0.3, 2026-12-14): loop_stp_sel, detect_enable,
+/// time_interval, cPrev ride alongside the Port_N snapshot.
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct LoopProtectionRequest {
     #[serde(rename = "PortNum")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port_num: Option<String>,
+
+    /// "loop" — selects loop-protection mode (vs "stp")
+    #[serde(rename = "loop_stp_sel")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_stp_sel: Option<String>,
 
     /// "1" = enabled, "0" = disabled
     #[serde(rename = "detect_enable")]
@@ -585,6 +592,11 @@ pub struct LoopProtectionRequest {
     #[serde(rename = "recover_time")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recover_time: Option<String>,
+
+    /// "on" — checkbox marker from the UI form
+    #[serde(rename = "cPrev")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub c_prev: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -621,4 +633,93 @@ pub struct ConfigMetadata {
     pub switch_name: String,
     /// ISO 8601 timestamp
     pub timestamp: String,
+}
+
+// ---------------------------------------------------------------------------
+// Extra endpoints confirmed from the official web UI (2026-12-14, FW 2.0.0.3)
+// ---------------------------------------------------------------------------
+
+/// `POST /igmp_query_config.json` — add an IGMP querier entry.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct IgmpQueryRequest {
+    pub vlan_id: String,
+    pub igmp_version: String,
+    pub protocol_type: String,
+    pub query_ip: String,
+}
+
+/// `POST /igmp_query_del_config.json`
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct IgmpQueryDeleteRequest {
+    pub vlan_id: String,
+    pub igmp_version: String,
+    pub query_ip: String,
+}
+
+/// `POST /igmp_rp_config.json` — add a static router port.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct IgmpRpRequest {
+    pub vlan_id: String,
+    pub port_id: String,
+}
+
+/// `POST /igmp_rp_del_config.json`
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct IgmpRpDeleteRequest {
+    pub vlan_id: String,
+    pub port_id: String,
+}
+
+/// `POST /eee_config.json` — per-port EEE toggle. Shape mirrors the GET
+/// (`Idx_<n>` keys); write format confirmed live on a down port.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct EeeRequest {
+    #[serde(rename = "Idx_0", skip_serializing_if = "Option::is_none")]
+    pub idx_0: Option<EeePortEntry>,
+    #[serde(rename = "Idx_1", skip_serializing_if = "Option::is_none")]
+    pub idx_1: Option<EeePortEntry>,
+    #[serde(rename = "Idx_2", skip_serializing_if = "Option::is_none")]
+    pub idx_2: Option<EeePortEntry>,
+    #[serde(rename = "Idx_3", skip_serializing_if = "Option::is_none")]
+    pub idx_3: Option<EeePortEntry>,
+    #[serde(rename = "Idx_4", skip_serializing_if = "Option::is_none")]
+    pub idx_4: Option<EeePortEntry>,
+    #[serde(rename = "Idx_5", skip_serializing_if = "Option::is_none")]
+    pub idx_5: Option<EeePortEntry>,
+    #[serde(rename = "Idx_6", skip_serializing_if = "Option::is_none")]
+    pub idx_6: Option<EeePortEntry>,
+    #[serde(rename = "Idx_7", skip_serializing_if = "Option::is_none")]
+    pub idx_7: Option<EeePortEntry>,
+    #[serde(rename = "Idx_8", skip_serializing_if = "Option::is_none")]
+    pub idx_8: Option<EeePortEntry>,
+    #[serde(rename = "Idx_9", skip_serializing_if = "Option::is_none")]
+    pub idx_9: Option<EeePortEntry>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct EeePortEntry {
+    pub eee_enable: String, // "on"/"off"
+}
+
+/// `POST /user_ac_cfg.json` — change admin password (all fields md5 hex).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct UserAccountRequest {
+    pub usr: String,
+    pub new_pwd: String,
+    pub cur_pwd: String,
+}
+
+/// `POST /mac_add_static_mac_entries.json` / `mac_save_static_mac_entries.json`
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct StaticMacRequest {
+    pub mac_txt: String,
+    pub port_id_text: String,
+    pub fid_text: String, // vlan id
+}
+
+/// `POST /mac_delete_static_mac_entries.json`
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct StaticMacDeleteRequest {
+    pub mac_addr_txt: String,
+    pub vlan_text: String,
 }

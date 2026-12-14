@@ -3031,7 +3031,7 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         // Storm control
         let port_id = (s - 23) as u32;
         let sc = client.get_storm_control()?;
-        let p = sc
+        let _p = sc
             .ports
             .iter()
             .find(|p| p.port_id == port_id)
@@ -3212,6 +3212,7 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         // Loop Protection
         let req = LoopProtectionRequest {
             port_num: Some("10".to_string()),
+            loop_stp_sel: Some("loop".to_string()),
             detect_enable: if field.field_idx == 1 {
                 Some(if val.to_lowercase().contains("on") || val == "1" {
                     "1".to_string()
@@ -3231,6 +3232,7 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             } else {
                 None
             },
+            c_prev: Some("on".to_string()),
         };
         client.set_loop_protection(&req)?;
     } else if s == 46 {

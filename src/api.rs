@@ -173,6 +173,41 @@ impl ApiClient {
         }
     }
 
+    pub fn get_loop_protection(&self) -> Result<serde_json::Value> {
+        match self {
+            ApiClient::Real(c) => c.get_loop_protection(),
+            ApiClient::Mock(c) => c.get_loop_protection(),
+        }
+    }
+
+    pub fn get_igmp_querier(&self) -> Result<serde_json::Value> {
+        match self {
+            ApiClient::Real(c) => c.get_igmp_querier(),
+            ApiClient::Mock(c) => c.get_igmp_querier(),
+        }
+    }
+
+    pub fn get_igmp_routers(&self) -> Result<serde_json::Value> {
+        match self {
+            ApiClient::Real(c) => c.get_igmp_routers(),
+            ApiClient::Mock(c) => c.get_igmp_routers(),
+        }
+    }
+
+    pub fn get_eee(&self) -> Result<serde_json::Value> {
+        match self {
+            ApiClient::Real(c) => c.get_eee(),
+            ApiClient::Mock(c) => c.get_eee(),
+        }
+    }
+
+    pub fn get_vlan_list(&self) -> Result<serde_json::Value> {
+        match self {
+            ApiClient::Real(c) => c.get_vlan_list(),
+            ApiClient::Mock(c) => c.get_vlan_list(),
+        }
+    }
+
     // =======================================================================
     // Write API — delegates to inner client
     // =======================================================================
@@ -261,6 +296,78 @@ impl ApiClient {
         match self {
             ApiClient::Real(c) => c.set_loop_protection(request),
             ApiClient::Mock(c) => c.set_loop_protection(request),
+        }
+    }
+
+    /// `POST /igmp_query_config.json` — add IGMP querier
+    pub fn add_igmp_querier(&self, request: &IgmpQueryRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.add_igmp_querier(request),
+            ApiClient::Mock(c) => c.add_igmp_querier(request),
+        }
+    }
+
+    /// `POST /igmp_query_del_config.json` — delete IGMP querier
+    pub fn del_igmp_querier(&self, request: &IgmpQueryDeleteRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.del_igmp_querier(request),
+            ApiClient::Mock(c) => c.del_igmp_querier(request),
+        }
+    }
+
+    /// `POST /igmp_rp_config.json` — add static router port
+    pub fn add_igmp_router(&self, request: &IgmpRpRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.add_igmp_router(request),
+            ApiClient::Mock(c) => c.add_igmp_router(request),
+        }
+    }
+
+    /// `POST /igmp_rp_del_config.json` — delete static router port
+    pub fn del_igmp_router(&self, request: &IgmpRpDeleteRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.del_igmp_router(request),
+            ApiClient::Mock(c) => c.del_igmp_router(request),
+        }
+    }
+
+    /// `POST /eee_config.json` — toggle EEE on a port
+    pub fn set_eee(&self, port: u32, enable: bool) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.set_eee(port, enable),
+            ApiClient::Mock(c) => c.set_eee(port, enable),
+        }
+    }
+
+    /// `POST /user_ac_cfg.json` — change admin password
+    pub fn set_password(&self, new_pwd: &str) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.set_password(new_pwd),
+            ApiClient::Mock(c) => c.set_password(new_pwd),
+        }
+    }
+
+    /// `POST /mac_add_static_mac_entries.json` — add static MAC
+    pub fn add_static_mac(&self, request: &StaticMacRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.add_static_mac(request),
+            ApiClient::Mock(c) => c.add_static_mac(request),
+        }
+    }
+
+    /// `POST /mac_delete_static_mac_entries.json` — delete static MAC
+    pub fn del_static_mac(&self, request: &StaticMacDeleteRequest) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.del_static_mac(request),
+            ApiClient::Mock(c) => c.del_static_mac(request),
+        }
+    }
+
+    /// `POST /mac_clear_static_mac_entries.json` — clear all static MACs
+    pub fn clear_static_mac(&self) -> Result<WriteResponse> {
+        match self {
+            ApiClient::Real(c) => c.clear_static_mac(),
+            ApiClient::Mock(c) => c.clear_static_mac(),
         }
     }
 
@@ -388,5 +495,57 @@ mod tests {
 
         let info = client.get_system_info().unwrap();
         assert_eq!(info.des, "Original");
+    }
+
+    #[test]
+    fn test_api_client_new_read_endpoints() {
+        let client = ApiClient::connect_mock("192.168.1.1", "admin", "admin").unwrap();
+        assert!(client.get_loop_protection().is_ok());
+        assert!(client.get_igmp_querier().is_ok());
+        assert!(client.get_igmp_routers().is_ok());
+        assert!(client.get_eee().is_ok());
+        assert!(client.get_vlan_list().is_ok());
+    }
+
+    #[test]
+    fn test_api_client_new_write_endpoints() {
+        let client = ApiClient::connect_mock("192.168.1.1", "admin", "admin").unwrap();
+        let q = IgmpQueryRequest {
+            vlan_id: "20".into(),
+            igmp_version: "3".into(),
+            protocol_type: "igmp".into(),
+            query_ip: "192.168.20.254".into(),
+        };
+        assert!(client.add_igmp_querier(&q).unwrap().is_success());
+        let qd = IgmpQueryDeleteRequest {
+            vlan_id: "20".into(),
+            igmp_version: "3".into(),
+            query_ip: "192.168.20.254".into(),
+        };
+        assert!(client.del_igmp_querier(&qd).unwrap().is_success());
+        let rp = IgmpRpRequest {
+            vlan_id: "20".into(),
+            port_id: "7".into(),
+        };
+        assert!(client.add_igmp_router(&rp).unwrap().is_success());
+        let rpd = IgmpRpDeleteRequest {
+            vlan_id: "20".into(),
+            port_id: "7".into(),
+        };
+        assert!(client.del_igmp_router(&rpd).unwrap().is_success());
+        assert!(client.set_eee(7, true).unwrap().is_success());
+        assert!(client.set_password("newpass").unwrap().is_success());
+        let sm = StaticMacRequest {
+            mac_txt: "aa:bb:cc:dd:ee:ff".into(),
+            port_id_text: "3".into(),
+            fid_text: "20".into(),
+        };
+        assert!(client.add_static_mac(&sm).unwrap().is_success());
+        let sd = StaticMacDeleteRequest {
+            mac_addr_txt: "aa:bb:cc:dd:ee:ff".into(),
+            vlan_text: "20".into(),
+        };
+        assert!(client.del_static_mac(&sd).unwrap().is_success());
+        assert!(client.clear_static_mac().unwrap().is_success());
     }
 }

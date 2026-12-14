@@ -165,6 +165,14 @@ pub enum ShowCommand {
     Mirror,
     /// Network settings (IP, gateway, DNS)
     Network,
+    /// IGMP querier entries (igmp_query_config.json)
+    IgmpQuerier,
+    /// IGMP static router ports (igmp_rp_config.json)
+    IgmpRouter,
+    /// EEE (Energy Efficient Ethernet) per-port config
+    Eee,
+    /// VLAN id list (get_vlan_list.json)
+    VlanList,
     /// Show all information at once
     All,
 }
@@ -326,6 +334,67 @@ pub enum SetCommand {
         #[arg(long)]
         recover: Option<u32>,
     },
+    /// Manage IGMP querier entries
+    IgmpQuerier {
+        /// VLAN ID
+        #[arg(long)]
+        vlan: u32,
+        /// IGMP version (2 or 3)
+        #[arg(long, value_parser = ["2", "3"])]
+        version: String,
+        /// Protocol type (e.g. "igmp")
+        #[arg(long, default_value = "igmp")]
+        protocol: String,
+        /// Query source IP address
+        #[arg(long)]
+        query_ip: String,
+        /// Delete this querier entry instead of adding
+        #[arg(long)]
+        delete: bool,
+    },
+    /// Manage IGMP static router ports
+    IgmpRouter {
+        /// VLAN ID
+        #[arg(long)]
+        vlan: u32,
+        /// Port number (1-10)
+        #[arg(long)]
+        port: u32,
+        /// Delete this router port instead of adding
+        #[arg(long)]
+        delete: bool,
+    },
+    /// Toggle EEE (Energy Efficient Ethernet) on a port
+    Eee {
+        /// Port number (1-10)
+        port: u32,
+        /// EEE state: on or off
+        #[arg(long, value_parser = ["on", "off"])]
+        state: String,
+    },
+    /// Change the admin password
+    Password {
+        /// New password
+        new_password: String,
+    },
+    /// Manage static MAC entries
+    StaticMac {
+        /// MAC address (e.g. aa:bb:cc:dd:ee:ff)
+        #[arg(long)]
+        mac: Option<String>,
+        /// Port number (1-10)
+        #[arg(long)]
+        port: Option<u32>,
+        /// VLAN ID
+        #[arg(long)]
+        vlan: Option<u32>,
+        /// Delete this MAC entry (needs --mac and --vlan)
+        #[arg(long)]
+        delete: bool,
+        /// Clear all static MAC entries
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 /// Clear runtime state
@@ -475,6 +544,10 @@ fn run_command_on(
             ShowCommand::Storm => cmd_storm(client, json),
             ShowCommand::Mirror => cmd_mirror(client, json),
             ShowCommand::Network => cmd_network(client, json),
+            ShowCommand::IgmpQuerier => cmd_igmp_querier(client, json),
+            ShowCommand::IgmpRouter => cmd_igmp_router(client, json),
+            ShowCommand::Eee => cmd_eee(client, json),
+            ShowCommand::VlanList => cmd_vlan_list(client, json),
             ShowCommand::All => cmd_all(client, json),
         },
         Command::Set(sc) => match sc {
@@ -593,6 +666,25 @@ fn run_command_on(
                 interval,
                 recover,
             } => cmd_loop_protection_set(client, json, enable.as_deref(), *interval, *recover),
+            SetCommand::IgmpQuerier {
+                vlan,
+                version,
+                protocol,
+                query_ip,
+                delete,
+            } => cmd_igmp_querier_set(client, json, *vlan, version, protocol, query_ip, *delete),
+            SetCommand::IgmpRouter { vlan, port, delete } => {
+                cmd_igmp_router_set(client, json, *vlan, *port, *delete)
+            }
+            SetCommand::Eee { port, state } => cmd_eee_set(client, json, *port, state),
+            SetCommand::Password { new_password } => cmd_password_set(client, json, new_password),
+            SetCommand::StaticMac {
+                mac,
+                port,
+                vlan,
+                delete,
+                clear,
+            } => cmd_static_mac_set(client, json, mac.as_deref(), *port, *vlan, *delete, *clear),
         },
         Command::Clear(cc) => match cc {
             ClearCommand::Statistics => cmd_statistics_clear(client, json),
@@ -1271,9 +1363,14 @@ fn cmd_stp(client: &ApiClient, json: bool) -> Result<()> {
 
 fn cmd_loop(client: &ApiClient, json: bool) -> Result<()> {
     let loop_status = client.get_loop_status()?;
+    let raw_cfg = client.get_loop_protection().ok();
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&loop_status)?);
+        let mut out = serde_json::json!({"status": loop_status});
+        if let Some(cfg) = raw_cfg {
+            out["config"] = cfg;
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
 
@@ -1281,6 +1378,16 @@ fn cmd_loop(client: &ApiClient, json: bool) -> Result<()> {
 
     println!(" {}", "LOOP PROTECTION".bold().white());
     println!("{}", "╌".repeat(50));
+
+    if let Some(cfg) = &raw_cfg {
+        if let Some(det) = cfg.get("detect_enable").and_then(|v| v.as_str()) {
+            let state = if det == "1" { "enabled" } else { "disabled" };
+            println!("  Detection: {}", state);
+        }
+        if let Some(iv) = cfg.get("time_interval").and_then(|v| v.as_str()) {
+            println!("  Interval:  {}s", iv);
+        }
+    }
 
     if violations.is_empty() {
         println!("  {} No loop violations detected", "✓".green());
@@ -1779,7 +1886,9 @@ fn cmd_storm_set(
         })
         .collect();
     if requests.is_empty() {
-        anyhow::bail!("All rates are 0; the device rejects rate=0 (cannot disable via this endpoint)");
+        anyhow::bail!(
+            "All rates are 0; the device rejects rate=0 (cannot disable via this endpoint)"
+        );
     }
 
     if json {
@@ -1791,7 +1900,11 @@ fn cmd_storm_set(
         println!(
             " {} Port {} storm control (Mbps): bcast={}, mcast={}, ucast={}, unmcast={}",
             "◌ MOCK".yellow(),
-            port, broadcast, multicast, unicast, unmcast
+            port,
+            broadcast,
+            multicast,
+            unicast,
+            unmcast
         );
     }
 
@@ -2305,9 +2418,11 @@ fn cmd_loop_protection_set(
     });
     let request = LoopProtectionRequest {
         port_num: Some("10".to_string()),
+        loop_stp_sel: Some("loop".to_string()),
         detect_enable,
         time_interval: interval.map(|n| n.to_string()),
         recover_time: recover.map(|n| n.to_string()),
+        c_prev: Some("on".to_string()),
     };
 
     if json {
@@ -2330,6 +2445,327 @@ fn cmd_loop_protection_set(
         println!("  {} Loop protection configuration updated", "✓".green());
     } else {
         println!("  {} Failed to update loop protection", "✗".red());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// New endpoint handlers (2026-12-14 UI parity)
+// ---------------------------------------------------------------------------
+
+fn cmd_igmp_querier(client: &ApiClient, json: bool) -> Result<()> {
+    let val = client.get_igmp_querier()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&val)?);
+    } else {
+        println!(" {}", "IGMP Querier entries:".bold());
+        println!("{}", serde_json::to_string_pretty(&val)?);
+    }
+    Ok(())
+}
+
+fn cmd_igmp_router(client: &ApiClient, json: bool) -> Result<()> {
+    let val = client.get_igmp_routers()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&val)?);
+    } else {
+        println!(" {}", "IGMP Static Router ports:".bold());
+        println!("{}", serde_json::to_string_pretty(&val)?);
+    }
+    Ok(())
+}
+
+fn cmd_eee(client: &ApiClient, json: bool) -> Result<()> {
+    let val = client.get_eee()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&val)?);
+        return Ok(());
+    }
+    println!(" {}", "EEE per-port config:".bold());
+    if let Some(obj) = val.as_object() {
+        let mut ports: Vec<_> = obj.iter().collect();
+        ports.sort_by_key(|(k, _)| {
+            k.strip_prefix("Idx_")
+                .and_then(|n| n.parse::<u32>().ok())
+                .unwrap_or(0)
+        });
+        for (k, v) in ports {
+            let port_num = k
+                .strip_prefix("Idx_")
+                .and_then(|n| n.parse::<u32>().ok())
+                .map(|n| n + 1)
+                .unwrap_or(0);
+            let enable = v.get("eee_enable").and_then(|e| e.as_str()).unwrap_or("?");
+            let active = v.get("eee_active").and_then(|e| e.as_str()).unwrap_or("?");
+            println!(
+                "  P{:<2}  enable: {:<4}  active: {}",
+                port_num, enable, active
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_vlan_list(client: &ApiClient, json: bool) -> Result<()> {
+    let val = client.get_vlan_list()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&val)?);
+    } else {
+        let ids = val
+            .get("vlan_ids")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| "(none)".to_string());
+        println!(" {} {}", "VLAN IDs:".bold(), ids);
+    }
+    Ok(())
+}
+
+fn cmd_igmp_querier_set(
+    client: &ApiClient,
+    json: bool,
+    vlan: u32,
+    version: &str,
+    protocol: &str,
+    query_ip: &str,
+    delete: bool,
+) -> Result<()> {
+    if delete {
+        let req = IgmpQueryDeleteRequest {
+            vlan_id: vlan.to_string(),
+            igmp_version: version.to_string(),
+            query_ip: query_ip.to_string(),
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} Delete IGMP querier vlan={} v={} ip={}",
+                "◌ MOCK".yellow(),
+                vlan,
+                version,
+                query_ip
+            );
+        }
+        let resp = client.del_igmp_querier(&req)?;
+        if resp.is_success() {
+            println!("  {} IGMP querier deleted", "✓".green());
+        } else {
+            println!("  {} Failed to delete IGMP querier", "✗".red());
+        }
+    } else {
+        let req = IgmpQueryRequest {
+            vlan_id: vlan.to_string(),
+            igmp_version: version.to_string(),
+            protocol_type: protocol.to_string(),
+            query_ip: query_ip.to_string(),
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} Add IGMP querier vlan={} v={} ip={}",
+                "◌ MOCK".yellow(),
+                vlan,
+                version,
+                query_ip
+            );
+        }
+        let resp = client.add_igmp_querier(&req)?;
+        if resp.is_success() {
+            println!("  {} IGMP querier added", "✓".green());
+        } else {
+            println!("  {} Failed to add IGMP querier", "✗".red());
+        }
+    }
+    Ok(())
+}
+
+fn cmd_igmp_router_set(
+    client: &ApiClient,
+    json: bool,
+    vlan: u32,
+    port: u32,
+    delete: bool,
+) -> Result<()> {
+    if delete {
+        let req = IgmpRpDeleteRequest {
+            vlan_id: vlan.to_string(),
+            port_id: port.to_string(),
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} Delete IGMP router port vlan={} port=P{}",
+                "◌ MOCK".yellow(),
+                vlan,
+                port
+            );
+        }
+        let resp = client.del_igmp_router(&req)?;
+        if resp.is_success() {
+            println!("  {} IGMP router port deleted", "✓".green());
+        } else {
+            println!("  {} Failed to delete IGMP router port", "✗".red());
+        }
+    } else {
+        let req = IgmpRpRequest {
+            vlan_id: vlan.to_string(),
+            port_id: port.to_string(),
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} Add IGMP router port vlan={} port=P{}",
+                "◌ MOCK".yellow(),
+                vlan,
+                port
+            );
+        }
+        let resp = client.add_igmp_router(&req)?;
+        if resp.is_success() {
+            println!("  {} IGMP router port added", "✓".green());
+        } else {
+            println!("  {} Failed to add IGMP router port", "✗".red());
+        }
+    }
+    Ok(())
+}
+
+fn cmd_eee_set(client: &ApiClient, json: bool, port: u32, state: &str) -> Result<()> {
+    let enable = state == "on";
+    if json {
+        println!("{}", serde_json::json!({"port": port, "eee_enable": state}));
+        return Ok(());
+    }
+    if client.is_mock() {
+        println!(" {} EEE port P{} = {}", "◌ MOCK".yellow(), port, state);
+    }
+    let resp = client.set_eee(port, enable)?;
+    if resp.is_success() {
+        println!("  {} EEE on port P{} set to {}", "✓".green(), port, state);
+    } else {
+        println!("  {} Failed to set EEE on port P{}", "✗".red(), port);
+    }
+    Ok(())
+}
+
+fn cmd_password_set(client: &ApiClient, json: bool, new_password: &str) -> Result<()> {
+    if json {
+        println!("{}", serde_json::json!({"operation": "set_password"}));
+        return Ok(());
+    }
+    if client.is_mock() {
+        println!(" {} Change admin password (mock)", "◌ MOCK".yellow());
+    }
+    let resp = client.set_password(new_password)?;
+    if resp.is_success() {
+        println!("  {} Password changed", "✓".green());
+    } else {
+        println!("  {} Failed to change password", "✗".red());
+    }
+    Ok(())
+}
+
+fn cmd_static_mac_set(
+    client: &ApiClient,
+    json: bool,
+    mac: Option<&str>,
+    port: Option<u32>,
+    vlan: Option<u32>,
+    delete: bool,
+    clear: bool,
+) -> Result<()> {
+    if clear {
+        if json {
+            println!("{}", serde_json::json!({"operation": "clear_static_mac"}));
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(" {} Clear all static MAC entries (mock)", "◌ MOCK".yellow());
+        }
+        let resp = client.clear_static_mac()?;
+        if resp.is_success() {
+            println!("  {} All static MAC entries cleared", "✓".green());
+        } else {
+            println!("  {} Failed to clear static MAC entries", "✗".red());
+        }
+        return Ok(());
+    }
+
+    let mac = mac.ok_or_else(|| anyhow::anyhow!("--mac required (unless --clear)"))?;
+    let vlan = vlan.ok_or_else(|| anyhow::anyhow!("--vlan required"))?;
+
+    if delete {
+        let req = StaticMacDeleteRequest {
+            mac_addr_txt: mac.to_string(),
+            vlan_text: vlan.to_string(),
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} Delete static MAC {} vlan={}",
+                "◌ MOCK".yellow(),
+                mac,
+                vlan
+            );
+        }
+        let resp = client.del_static_mac(&req)?;
+        if resp.is_success() {
+            println!("  {} Static MAC {} deleted", "✓".green(), mac);
+        } else {
+            println!("  {} Failed to delete static MAC {}", "✗".red(), mac);
+        }
+    } else {
+        let port = port.ok_or_else(|| anyhow::anyhow!("--port required when adding"))?;
+        let req = StaticMacRequest {
+            mac_txt: mac.to_string(),
+            port_id_text: port.to_string(),
+            fid_text: vlan.to_string(),
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&req)?);
+            return Ok(());
+        }
+        if client.is_mock() {
+            println!(
+                " {} Add static MAC {} port=P{} vlan={}",
+                "◌ MOCK".yellow(),
+                mac,
+                port,
+                vlan
+            );
+        }
+        let resp = client.add_static_mac(&req)?;
+        if resp.is_success() {
+            println!(
+                "  {} Static MAC {} added (port P{}, vlan {})",
+                "✓".green(),
+                mac,
+                port,
+                vlan
+            );
+        } else {
+            println!("  {} Failed to add static MAC {}", "✗".red(), mac);
+        }
     }
     Ok(())
 }

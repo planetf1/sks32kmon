@@ -315,6 +315,43 @@ impl MockSwitchClient {
         Ok(self.state.borrow().trunk_config.clone())
     }
 
+    pub fn get_loop_protection(&self) -> Result<serde_json::Value> {
+        self.check_session()?;
+        Ok(serde_json::json!({
+            "PortNum": "10",
+            "cPrev": "on",
+            "detect_enable": "1",
+            "time_interval": "10"
+        }))
+    }
+
+    pub fn get_igmp_querier(&self) -> Result<serde_json::Value> {
+        self.check_session()?;
+        Ok(serde_json::json!({}))
+    }
+
+    pub fn get_igmp_routers(&self) -> Result<serde_json::Value> {
+        self.check_session()?;
+        Ok(serde_json::json!({}))
+    }
+
+    pub fn get_eee(&self) -> Result<serde_json::Value> {
+        self.check_session()?;
+        let mut map = serde_json::Map::new();
+        for i in 0..10 {
+            map.insert(
+                format!("Idx_{}", i),
+                serde_json::json!({"eee_enable": "off", "eee_active": "Inactive"}),
+            );
+        }
+        Ok(serde_json::Value::Object(map))
+    }
+
+    pub fn get_vlan_list(&self) -> Result<serde_json::Value> {
+        self.check_session()?;
+        Ok(serde_json::json!({"vlan_ids": ["1"]}))
+    }
+
     // -----------------------------------------------------------------------
     // Write API
     // -----------------------------------------------------------------------
@@ -491,10 +528,18 @@ impl MockSwitchClient {
             .find(|p| p.port_id == request.port)
         {
             match request.storm_type.as_str() {
-                "broadcast" => mock_port.sctrl_bcast = if request.state == 1 { request.rate } else { 0 },
-                "multicast" => mock_port.sctrl_mcast = if request.state == 1 { request.rate } else { 0 },
-                "unicast" => mock_port.sctrl_unucast = if request.state == 1 { request.rate } else { 0 },
-                "unmcast" => mock_port.sctrl_unmcast = if request.state == 1 { request.rate } else { 0 },
+                "broadcast" => {
+                    mock_port.sctrl_bcast = if request.state == 1 { request.rate } else { 0 }
+                }
+                "multicast" => {
+                    mock_port.sctrl_mcast = if request.state == 1 { request.rate } else { 0 }
+                }
+                "unicast" => {
+                    mock_port.sctrl_unucast = if request.state == 1 { request.rate } else { 0 }
+                }
+                "unmcast" => {
+                    mock_port.sctrl_unmcast = if request.state == 1 { request.rate } else { 0 }
+                }
                 _ => {}
             }
         }
@@ -614,6 +659,87 @@ impl MockSwitchClient {
             &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
         );
         // Mock: no stored config state for loop protection (write-only config endpoint)
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /igmp_query_config.json`
+    pub fn add_igmp_querier(&self, request: &IgmpQueryRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("add_igmp_querier", &serde_json::to_string(request)?);
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /igmp_query_del_config.json`
+    pub fn del_igmp_querier(&self, request: &IgmpQueryDeleteRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("del_igmp_querier", &serde_json::to_string(request)?);
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /igmp_rp_config.json`
+    pub fn add_igmp_router(&self, request: &IgmpRpRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("add_igmp_router", &serde_json::to_string(request)?);
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /igmp_rp_del_config.json`
+    pub fn del_igmp_router(&self, request: &IgmpRpDeleteRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("del_igmp_router", &serde_json::to_string(request)?);
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /eee_config.json`
+    pub fn set_eee(&self, port: u32, enable: bool) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("set_eee", &format!("port={} enable={}", port, enable));
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /user_ac_cfg.json`
+    pub fn set_password(&self, _new_pwd: &str) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("set_password", "<md5 fields>");
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /mac_add_static_mac_entries.json`
+    pub fn add_static_mac(&self, request: &StaticMacRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("add_static_mac", &serde_json::to_string(request)?);
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /mac_delete_static_mac_entries.json`
+    pub fn del_static_mac(&self, request: &StaticMacDeleteRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("del_static_mac", &serde_json::to_string(request)?);
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
+    /// `POST /mac_clear_static_mac_entries.json`
+    pub fn clear_static_mac(&self) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write("clear_static_mac", "{}");
         Ok(WriteResponse {
             result: Some("success".to_string()),
         })
@@ -1187,5 +1313,95 @@ mod tests {
         let mirror = client.get_port_mirror().unwrap();
         assert_eq!(mirror.monitoring_port_id, "5");
         assert_eq!(mirror.port_1.ingress_status, "Enabled");
+    }
+
+    #[test]
+    fn test_mock_igmp_querier_add_del() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let add_req = IgmpQueryRequest {
+            vlan_id: "20".to_string(),
+            igmp_version: "3".to_string(),
+            protocol_type: "igmp".to_string(),
+            query_ip: "192.168.20.254".to_string(),
+        };
+        let resp = client.add_igmp_querier(&add_req).unwrap();
+        assert!(resp.is_success());
+        let del_req = IgmpQueryDeleteRequest {
+            vlan_id: "20".to_string(),
+            igmp_version: "3".to_string(),
+            query_ip: "192.168.20.254".to_string(),
+        };
+        let resp = client.del_igmp_querier(&del_req).unwrap();
+        assert!(resp.is_success());
+    }
+
+    #[test]
+    fn test_mock_igmp_router_add_del() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let add_req = IgmpRpRequest {
+            vlan_id: "20".to_string(),
+            port_id: "7".to_string(),
+        };
+        let resp = client.add_igmp_router(&add_req).unwrap();
+        assert!(resp.is_success());
+        let del_req = IgmpRpDeleteRequest {
+            vlan_id: "20".to_string(),
+            port_id: "7".to_string(),
+        };
+        let resp = client.del_igmp_router(&del_req).unwrap();
+        assert!(resp.is_success());
+    }
+
+    #[test]
+    fn test_mock_eee_toggle() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let resp = client.set_eee(7, true).unwrap();
+        assert!(resp.is_success());
+        let resp = client.set_eee(7, false).unwrap();
+        assert!(resp.is_success());
+        let eee = client.get_eee().unwrap();
+        assert!(eee.as_object().unwrap().contains_key("Idx_6"));
+    }
+
+    #[test]
+    fn test_mock_set_password() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let resp = client.set_password("newpass123").unwrap();
+        assert!(resp.is_success());
+    }
+
+    #[test]
+    fn test_mock_static_mac_add_del_clear() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let add_req = StaticMacRequest {
+            mac_txt: "aa:bb:cc:dd:ee:ff".to_string(),
+            port_id_text: "3".to_string(),
+            fid_text: "20".to_string(),
+        };
+        let resp = client.add_static_mac(&add_req).unwrap();
+        assert!(resp.is_success());
+        let del_req = StaticMacDeleteRequest {
+            mac_addr_txt: "aa:bb:cc:dd:ee:ff".to_string(),
+            vlan_text: "20".to_string(),
+        };
+        let resp = client.del_static_mac(&del_req).unwrap();
+        assert!(resp.is_success());
+        let resp = client.clear_static_mac().unwrap();
+        assert!(resp.is_success());
+    }
+
+    #[test]
+    fn test_mock_get_vlan_list() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let val = client.get_vlan_list().unwrap();
+        let ids = val.get("vlan_ids").unwrap().as_array().unwrap();
+        assert!(ids.iter().any(|v| v.as_str() == Some("1")));
+    }
+
+    #[test]
+    fn test_mock_get_loop_protection_raw() {
+        let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
+        let val = client.get_loop_protection().unwrap();
+        assert_eq!(val.get("detect_enable").unwrap().as_str(), Some("1"));
     }
 }

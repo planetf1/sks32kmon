@@ -275,6 +275,112 @@ impl SwitchClient {
         self.post_json("storm_ctrl_cfg.json", &body)
     }
 
+    // --- Extra endpoints confirmed from the official web UI (2026-12-14) ---
+
+    /// Loop protection status — `GET /port_lock_cfg.json`
+    pub fn get_loop_protection(&self) -> Result<serde_json::Value> {
+        self.get_json("port_lock_cfg.json")
+    }
+
+    /// Loop protection global settings — `POST /port_lock_cfg.json`
+    pub fn set_loop_protection(&self, request: &LoopProtectionRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("port_lock_cfg.json", &body)
+    }
+
+    /// IGMP querier entries — `GET /igmp_query_config.json`
+    pub fn get_igmp_querier(&self) -> Result<serde_json::Value> {
+        self.get_json("igmp_query_config.json")
+    }
+
+    /// Add IGMP querier — `POST /igmp_query_config.json`
+    pub fn add_igmp_querier(&self, request: &IgmpQueryRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("igmp_query_config.json", &body)
+    }
+
+    /// Delete IGMP querier — `POST /igmp_query_del_config.json`
+    pub fn del_igmp_querier(&self, request: &IgmpQueryDeleteRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("igmp_query_del_config.json", &body)
+    }
+
+    /// IGMP static router ports — `GET /igmp_rp_config.json`
+    pub fn get_igmp_routers(&self) -> Result<serde_json::Value> {
+        self.get_json("igmp_rp_config.json")
+    }
+
+    /// Add static router port — `POST /igmp_rp_config.json`
+    pub fn add_igmp_router(&self, request: &IgmpRpRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("igmp_rp_config.json", &body)
+    }
+
+    /// Delete static router port — `POST /igmp_rp_del_config.json`
+    pub fn del_igmp_router(&self, request: &IgmpRpDeleteRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("igmp_rp_del_config.json", &body)
+    }
+
+    /// EEE per-port config — `GET /eee_config.json`
+    pub fn get_eee(&self) -> Result<serde_json::Value> {
+        self.get_json("eee_config.json")
+    }
+
+    /// Toggle EEE on one port — `POST /eee_config.json` (Idx_<n-1> key)
+    pub fn set_eee(&self, port: u32, enable: bool) -> Result<WriteResponse> {
+        let entry = EeePortEntry {
+            eee_enable: if enable { "on" } else { "off" }.to_string(),
+        };
+        let req = EeeRequest {
+            idx_0: (port == 1).then_some(entry.clone()),
+            idx_1: (port == 2).then_some(entry.clone()),
+            idx_2: (port == 3).then_some(entry.clone()),
+            idx_3: (port == 4).then_some(entry.clone()),
+            idx_4: (port == 5).then_some(entry.clone()),
+            idx_5: (port == 6).then_some(entry.clone()),
+            idx_6: (port == 7).then_some(entry.clone()),
+            idx_7: (port == 8).then_some(entry.clone()),
+            idx_8: (port == 9).then_some(entry.clone()),
+            idx_9: (port == 10).then_some(entry),
+        };
+        let body = serde_json::to_value(req)?;
+        self.post_json("eee_config.json", &body)
+    }
+
+    /// Change admin password — `POST /user_ac_cfg.json` (md5 fields)
+    pub fn set_password(&self, new_pwd: &str) -> Result<WriteResponse> {
+        let req = UserAccountRequest {
+            usr: md5_hash(&self.username),
+            new_pwd: md5_hash(new_pwd),
+            cur_pwd: md5_hash(&self.password),
+        };
+        let body = serde_json::to_value(req)?;
+        self.post_json("user_ac_cfg.json", &body)
+    }
+
+    /// VLAN id list — `GET /get_vlan_list.json`
+    pub fn get_vlan_list(&self) -> Result<serde_json::Value> {
+        self.get_json("get_vlan_list.json")
+    }
+
+    /// Add static MAC entry — `POST /mac_add_static_mac_entries.json`
+    pub fn add_static_mac(&self, request: &StaticMacRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("mac_add_static_mac_entries.json", &body)
+    }
+
+    /// Delete static MAC entry — `POST /mac_delete_static_mac_entries.json`
+    pub fn del_static_mac(&self, request: &StaticMacDeleteRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("mac_delete_static_mac_entries.json", &body)
+    }
+
+    /// Clear all static MAC entries — `POST /mac_clear_static_mac_entries.json`
+    pub fn clear_static_mac(&self) -> Result<WriteResponse> {
+        self.post_json("mac_clear_static_mac_entries.json", &serde_json::json!({}))
+    }
+
     /// Configure port mirroring — `POST /port_mirror.json`
     /// **Confidence: speculative**
     pub fn set_port_mirror(&self, request: &PortMirrorRequest) -> Result<WriteResponse> {
@@ -294,12 +400,6 @@ impl SwitchClient {
     pub fn set_trunk_config(&self, request: &TrunkConfigRequest) -> Result<WriteResponse> {
         let body = serde_json::to_value(request)?;
         self.post_json("port_trunk_cfg.json", &body)
-    }
-
-    /// Configure loop protection — `POST /port_lock_cfg.json`
-    pub fn set_loop_protection(&self, request: &LoopProtectionRequest) -> Result<WriteResponse> {
-        let body = serde_json::to_value(request)?;
-        self.post_json("port_lock_cfg.json", &body)
     }
 
     /// Save running config to startup — `POST /save_all_configs.json`
@@ -453,7 +553,7 @@ impl SwitchClient {
                     storm_type: t.to_string(),
                     port: p.port_id,
                     state: u32::from(rate > 0),
-                    rate: rate,
+                    rate,
                 })?;
             }
         }
@@ -853,5 +953,97 @@ mod tests {
         );
         let entries = parse_mac_entries(raw).unwrap();
         assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn test_loop_protection_request_wire_format() {
+        let req = LoopProtectionRequest {
+            port_num: Some("10".to_string()),
+            loop_stp_sel: Some("loop".to_string()),
+            detect_enable: Some("1".to_string()),
+            time_interval: Some("10".to_string()),
+            recover_time: None,
+            c_prev: Some("on".to_string()),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["loop_stp_sel"], "loop");
+        assert_eq!(v["detect_enable"], "1");
+        assert_eq!(v["cPrev"], "on");
+        assert_eq!(v["PortNum"], "10");
+        assert!(v.get("recover_time").is_none()); // skipped when None
+    }
+
+    #[test]
+    fn test_igmp_query_request_wire_format() {
+        let req = IgmpQueryRequest {
+            vlan_id: "20".to_string(),
+            igmp_version: "3".to_string(),
+            protocol_type: "igmp".to_string(),
+            query_ip: "192.168.20.254".to_string(),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["vlan_id"], "20");
+        assert_eq!(v["igmp_version"], "3");
+        assert_eq!(v["protocol_type"], "igmp");
+        assert_eq!(v["query_ip"], "192.168.20.254");
+    }
+
+    #[test]
+    fn test_igmp_rp_request_wire_format() {
+        let req = IgmpRpRequest {
+            vlan_id: "20".to_string(),
+            port_id: "7".to_string(),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["vlan_id"], "20");
+        assert_eq!(v["port_id"], "7");
+    }
+
+    #[test]
+    fn test_eee_request_wire_format() {
+        let entry = EeePortEntry {
+            eee_enable: "on".to_string(),
+        };
+        let req = EeeRequest {
+            idx_0: None,
+            idx_1: None,
+            idx_2: None,
+            idx_3: None,
+            idx_4: None,
+            idx_5: None,
+            idx_6: Some(entry.clone()),
+            idx_7: None,
+            idx_8: None,
+            idx_9: None,
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["Idx_6"]["eee_enable"], "on");
+        assert!(v.get("Idx_0").is_none());
+    }
+
+    #[test]
+    fn test_user_account_request_md5() {
+        let req = UserAccountRequest {
+            usr: md5_hash("admin"),
+            new_pwd: md5_hash("newpass"),
+            cur_pwd: md5_hash("oldpass"),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["usr"], "21232f297a57a5a743894a0e4a801fc3");
+        assert_eq!(v["new_pwd"], md5_hash("newpass"));
+        assert_eq!(v["cur_pwd"], md5_hash("oldpass"));
+    }
+
+    #[test]
+    fn test_static_mac_request_wire_format() {
+        let req = StaticMacRequest {
+            mac_txt: "aa:bb:cc:dd:ee:ff".to_string(),
+            port_id_text: "3".to_string(),
+            fid_text: "20".to_string(),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["mac_txt"], "aa:bb:cc:dd:ee:ff");
+        assert_eq!(v["port_id_text"], "3");
+        assert_eq!(v["fid_text"], "20");
     }
 }
