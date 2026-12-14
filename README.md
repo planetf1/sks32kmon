@@ -7,13 +7,15 @@ HTML dashboard — no CLI, no SSH, no SNMP.
 **Tested with firmware 2.0.0.3.** Other firmware versions may have different
 API behaviour, especially write endpoints.
 
-**Read-write Switch Management.** Query system info, port status, traffic statistics,
-MAC tables, VLANs (per-port PVID/frame type **and the tagged-VLAN database**), STP,
-loop protection, and more — plus configure ports, VLANs, the tagged-VLAN database
-(`set tag-vlan`), IGMP, storm control, mirroring, trunk/LACP, loop protection, STP,
-network settings, description, and manage config backups (backup/restore covers
-all config state incl. tag VLANs and loop protection). Use `--dry-run` to preview
-changes without applying them, or `--mock` for local offline testing.
+**Full read-write switch management** matching the official web UI: system info,
+port status/statistics, MAC tables (dynamic + static, with search/filter), VLANs
+(per-port PVID/frame type, tagged-VLAN database, VLAN port map), STP, loop
+protection, IGMP snooping + querier + static router ports, storm control,
+port mirroring, trunk/LACP, EEE, network settings, device description, admin
+password, and config backup/restore. SFP+ ports (9-10) supported via
+`apply_ext_port_setting.json`. Use `--dry-run` to preview changes, or `--mock`
+for local offline testing. A TUI dashboard (`monitor`) provides live port
+traffic, MAC tables, and an editable config tree.
 
 ---
 
@@ -307,7 +309,6 @@ dashboard keeps its request load low:
 | `show ports` | Port status and settings |
 | `show statistics` | Port traffic statistics (add `--watch` for live refresh) |
 | `show mac` | Dynamic MAC address table (`--vlan <id>` / `--search <mac>` to filter) |
-| `show vlan-ports` | Ports that are members of a VLAN (`--vlan <id>`) |
 | `show static-mac` | Static MAC address table |
 | `show vlan-ports` | Ports in a VLAN (`--vlan <id>`, uses update_port_id_list.json) |
 | `show trunk` | Link aggregation / trunk status |
