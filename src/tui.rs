@@ -2537,14 +2537,40 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
     s += 1;
 
     // --- Tagged VLAN database (per VLAN entry) ---
-    // Sections 47+ are dynamic: one section per VLAN entry in tag_vlan.json.
+    // Tagged VLAN database: a parent header + one collapsible section per VLAN.
     // field_idx 1 = Tagged Ports, 2 = Untagged Ports. Section label carries the VID.
     let tag_db = &current.tag_vlan;
     if let Some(db) = tag_db {
+        // Parent header (section s, never collapsed itself)
+        fields.push(ConfigField {
+            label: "── Tagged VLAN DB ──".into(),
+            value: format!("{} VLAN(s)", db.entries.len()),
+            is_header: true,
+            section_idx: s,
+            field_idx: 0,
+            hint: String::new(),
+        });
+        let parent_s = s;
+        s += 1;
         for e in &db.entries {
+            if app.collapsed.contains(&parent_s) {
+                break;
+            }
+            let name = if e.vlan_name.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", e.vlan_name)
+            };
+            let t = e.tagged_ports();
+            let u = e.untagged_ports();
+            let summary = format!(
+                "tag:{} untag:{}",
+                if t.is_empty() { "-" } else { &t },
+                if u.is_empty() { "-" } else { &u }
+            );
             fields.push(ConfigField {
-                label: format!("── VLAN {} ──", e.vid),
-                value: String::new(),
+                label: format!("── VLAN {}{} ──", e.vid, name),
+                value: summary,
                 is_header: true,
                 section_idx: s,
                 field_idx: 0,
@@ -2552,33 +2578,19 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             });
             fields.push(ConfigField {
                 label: "  Tagged Ports".into(),
-                value: {
-                    let t = e.tagged_ports();
-                    if t.is_empty() {
-                        "-".to_string()
-                    } else {
-                        t
-                    }
-                },
+                value: if t.is_empty() { "-".to_string() } else { t },
                 is_header: false,
                 section_idx: s,
                 field_idx: 1,
-                hint: String::new(),
+                hint: "comma-separated ports e.g. 2,7,8".into(),
             });
             fields.push(ConfigField {
                 label: "  Untagged Ports".into(),
-                value: {
-                    let u = e.untagged_ports();
-                    if u.is_empty() {
-                        "-".to_string()
-                    } else {
-                        u
-                    }
-                },
+                value: if u.is_empty() { "-".to_string() } else { u },
                 is_header: false,
                 section_idx: s,
                 field_idx: 2,
-                hint: String::new(),
+                hint: "comma-separated ports e.g. 3,6".into(),
             });
             s += 1;
         }
@@ -3576,14 +3588,16 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             }
             _ => {}
         }
-    } else if s >= 47 {
-        // Tagged VLAN database entry. Section label is "── VLAN <vid> ──".
+    } else if s >= 48 {
+        // Tagged VLAN database entry. Section label is "── VLAN <vid> [name] ──".
         let vid: u32 = field
             .label
             .trim_start_matches("── VLAN ")
             .trim_end_matches('─')
             .trim()
-            .parse()
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         if vid == 0 || (field.field_idx != 1 && field.field_idx != 2) {
             return Ok(());
@@ -3756,6 +3770,74 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn multiple_vlans_appear_in_config_pane() {
+        let sd = mock_switch_data();
+        let mut app = TuiApp {
+            switches: vec![sd],
+            current_switch: 0,
+            scroll_offset_port: 0,
+            scroll_offset_mac: 0,
+            active_pane: 2,
+            refresh_interval: 5,
+            theme: Theme::detect(),
+            config_cursor: 0,
+            config_scroll: 0,
+            editing: false,
+            edit_buffer: String::new(),
+            collapsed: std::collections::HashSet::new(),
+            expanded_ports: std::collections::HashSet::new(),
+            expanded_stp: std::collections::HashSet::new(),
+            filter: String::new(),
+            filter_mode: false,
+            restore_mode: false,
+            mac_mode: MacMode::Dynamic,
+        };
+        {
+            let sd = &mut app.switches[0];
+            sd.tag_vlan = Some(TagVlanResponse {
+                port_num: 10,
+                entries: vec![
+                    TagVlanEntry {
+                        vid: 1,
+                        vlan_name: String::new(),
+                        port_states: vec![1; 10],
+                        port_pvids: vec![1; 10],
+                    },
+                    TagVlanEntry {
+                        vid: 20,
+                        vlan_name: "secure".into(),
+                        port_states: vec![0, 0, 1, 0, 0, 1, 2, 0, 0, 0],
+                        port_pvids: vec![1, 1, 20, 1, 1, 20, 1, 1, 1, 1],
+                    },
+                ],
+            });
+        }
+        let fields = visible_config_fields(&app);
+        let labels: Vec<&str> = fields.iter().map(|f| f.label.as_str()).collect();
+        assert!(
+            labels.contains(&"── Tagged VLAN DB ──"),
+            "labels: {:?}",
+            labels
+        );
+        assert!(
+            labels.iter().any(|l| l.starts_with("── VLAN 1 ")),
+            "labels: {:?}",
+            labels
+        );
+        assert!(
+            labels.iter().any(|l| l.starts_with("── VLAN 20 (secure)")),
+            "labels: {:?}",
+            labels
+        );
+        let v20 = fields
+            .iter()
+            .find(|f| f.label.starts_with("── VLAN 20"))
+            .unwrap();
+        assert!(v20.value.contains("tag:7"), "value: {}", v20.value);
+        assert!(v20.value.contains("untag:3,6"), "value: {}", v20.value);
+    }
+
     fn parse_tag_vlan_handles_real_sse_format() {
         let raw = "data: {\"PortNum\":10}\n\ndata: {\"vlan_id\":1,\"vlan_name\":\"\",\"port_states\":[1,1,1,1,1,1,1,1,1,1],\"port_pvids\":[1,1,1,1,1,1,1,1,1,1]}\n\ndata: {\"vlan_id\":20,\"vlan_name\":\"secure\",\"port_states\":[0,0,0,0,0,0,2,0,0,0],\"port_pvids\":[1,1,1,1,1,1,1,1,1,1]}\n\n";
         let db = crate::client::parse_tag_vlan(raw).unwrap();
