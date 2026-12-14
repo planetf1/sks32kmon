@@ -2924,6 +2924,12 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             .get((port_id - 1) as usize)
             .map(|&p| p.clone())
             .unwrap_or(ps.port_1.clone());
+        // EEE toggle (field_idx 401) — separate endpoint
+        if field.field_idx == 401 {
+            let enable = val.to_lowercase().contains("on") || val.to_lowercase().contains("active");
+            client.set_eee(port_id, enable)?;
+            return Ok(());
+        }
         let (status, speed, flow) = match field.field_idx {
             1 => (
                 Some(val),
