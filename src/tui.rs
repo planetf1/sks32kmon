@@ -3660,7 +3660,7 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
         // Storm Control overview row: section 90+port, field_idx 1.
         // Value format: "B:10 M:0 U:0 UM:0" — parse and send 4 separate writes.
         let port = (s - 90) as u32;
-        if field.field_idx != 1 || port < 1 || port > 10 {
+        if field.field_idx != 1 || !(1..=10).contains(&port) {
             return Ok(());
         }
         let parts: Vec<&str> = val.split_whitespace().collect();
