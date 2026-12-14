@@ -194,7 +194,8 @@ impl SwitchClient {
     /// Tagged VLAN database — `GET /tag_vlan.json`
     /// **Confidence: speculative** (endpoint documented in DESIGN.md, response not captured)
     pub fn get_tag_vlan(&self) -> Result<TagVlanResponse> {
-        self.get_json("tag_vlan.json")
+        let raw = self.get_raw("tag_vlan.json")?;
+        parse_tag_vlan(&raw)
     }
 
     /// IGMP Config — `GET /igmp_config.json`
@@ -724,6 +725,29 @@ pub fn parse_mac_entries(raw: &str) -> Result<Vec<MacEntry>> {
         }
     }
     Ok(all)
+}
+
+/// Parse the tagged-VLAN database. Real responses are SSE-style: a
+/// `data: {"PortNum":N}` header line followed by one `data:` line per VLAN
+/// entry (`vlan_id`/`vlan_name`/`port_states`/`port_pvids`).
+pub fn parse_tag_vlan(raw: &str) -> Result<TagVlanResponse> {
+    let mut resp = TagVlanResponse::default();
+    for line in raw.lines() {
+        let line = line.trim();
+        let Some(json) = line.strip_prefix("data: ") else {
+            continue;
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(json).context("Failed to parse tag_vlan data line")?;
+        if let Some(n) = v.get("PortNum").and_then(|x| x.as_u64()) {
+            resp.port_num = n as u32;
+        } else if v.get("vlan_id").is_some() {
+            let e: TagVlanEntry =
+                serde_json::from_value(v).context("Failed to parse tag_vlan entry")?;
+            resp.entries.push(e);
+        }
+    }
+    Ok(resp)
 }
 
 /// Parse static MAC entries (same format).

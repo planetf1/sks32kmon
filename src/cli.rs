@@ -1080,34 +1080,22 @@ fn cmd_tag_vlan(client: &ApiClient, json: bool) -> Result<()> {
         pad_str("Untagged Ports", 16),
     );
     println!("{}", "─".repeat(50));
-    if db.entries().is_empty() {
+    if db.entries.is_empty() {
         println!("  (no entries)");
     }
-    for e in db.entries() {
+    for e in &db.entries {
+        let tagged = e.tagged_ports();
+        let untagged = e.untagged_ports();
         println!(
             " {} {} {} {}",
             pad_str(format!("VLAN_{}", e.vid), 8),
             pad_str(e.vid, 8),
-            pad_str(
-                if e.tagged_ports.is_empty() {
-                    "-"
-                } else {
-                    &e.tagged_ports
-                },
-                16
-            ),
-            pad_str(
-                if e.untagged_ports.is_empty() {
-                    "-"
-                } else {
-                    &e.untagged_ports
-                },
-                16
-            ),
+            pad_str(if tagged.is_empty() { "-" } else { &tagged }, 16),
+            pad_str(if untagged.is_empty() { "-" } else { &untagged }, 16),
         );
     }
     println!();
-    println!(" {} {}", "VLAN_Num:".dimmed(), db.vlan_num);
+    println!(" {} {}", "PortNum:".dimmed(), db.port_num);
     Ok(())
 }
 
@@ -1122,12 +1110,10 @@ fn cmd_tag_vlan_set(
     if !(1..=4094).contains(&vid) {
         anyhow::bail!("Invalid VLAN ID: {}. Must be 1-4094.", vid);
     }
-    let request = TagVlanRequest {
-        vid,
-        tagged_ports: tagged.map(|s| s.to_string()),
-        untagged_ports: untagged.map(|s| s.to_string()),
-        delete,
-    };
+    let cur = client.get_tag_vlan().ok().and_then(|db| db.entry_for(vid));
+    let port_num = client.get_tag_vlan().map(|d| d.port_num).unwrap_or(10);
+    let request =
+        TagVlanRequest::from_port_lists(vid, tagged, untagged, cur.as_ref(), port_num, delete);
 
     if json {
         println!("{}", serde_json::to_string_pretty(&request)?);

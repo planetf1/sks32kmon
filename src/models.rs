@@ -377,50 +377,72 @@ impl PortVlanResponse {
 
 /// One entry in the tagged-VLAN database.
 ///
-/// NOTE: field names are assumed from the firmware's naming conventions
-/// (`port_vlan.json` style); confirm against a live `GET /tag_vlan.json`
-/// capture before relying on them against real hardware.
+/// One entry of the tagged-VLAN database (`tag_vlan.json`).
+///
+/// Real captured format (SKS3200 fw 2.0.0.3, `GET /tag_vlan.json`, SSE
+/// `data:` lines):
+/// `{"vlan_id":1,"vlan_name":"","port_states":[1,1,...],"port_pvids":[1,1,...]}`
+///
+/// `port_states[i]` is the membership of port i+1 in this VLAN:
+/// 0 = not a member, 1 = untagged (access), 2 = tagged (assumed from the
+/// VLAN 1 default where every port is state 1 with pvid 1 — confirm against
+/// the web UI before a live write).
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct TagVlanEntry {
-    #[serde(rename = "VID", default)]
+    #[serde(rename = "vlan_id", default)]
     pub vid: u32,
-    /// Comma-separated port list carrying this VLAN tagged, e.g. "2,7,8"
-    #[serde(rename = "TaggedPorts", default)]
-    pub tagged_ports: String,
-    /// Comma-separated port list carrying this VLAN untagged (access)
-    #[serde(rename = "UntaggedPorts", default)]
-    pub untagged_ports: String,
+    #[serde(rename = "vlan_name", default)]
+    pub vlan_name: String,
+    #[serde(rename = "port_states", default)]
+    pub port_states: Vec<u32>,
+    #[serde(rename = "port_pvids", default)]
+    pub port_pvids: Vec<u32>,
 }
 
-/// Response of `GET /tag_vlan.json` — the tagged-VLAN database.
+/// Port state value meaning "untagged member" / "tagged member" (see above).
+pub const PORT_STATE_UNTAGGED: u32 = 1;
+pub const PORT_STATE_TAGGED: u32 = 2;
+
+impl TagVlanEntry {
+    /// Comma-separated 1-based port list carrying this VLAN tagged, e.g. "2,7"
+    pub fn tagged_ports(&self) -> String {
+        self.port_states
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| **s == PORT_STATE_TAGGED)
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Comma-separated 1-based port list carrying this VLAN untagged (access)
+    pub fn untagged_ports(&self) -> String {
+        self.port_states
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| **s == PORT_STATE_UNTAGGED)
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+/// Parsed `GET /tag_vlan.json` — the tagged-VLAN database.
 ///
-/// Top-level keys other than `VLAN_Num` (e.g. `VLAN_1`, `VLAN_20`) are kept as
-/// raw JSON values; `entries()`/`entry_for()` parse them into
-/// `TagVlanEntry` and skip anything that doesn't parse (so one unexpected
-/// top-level key can't break the whole response).
+/// The real response is SSE-style (`data: {"PortNum":10}` then one `data:`
+/// line per VLAN entry); parsing lives in `client::parse_tag_vlan`.
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct TagVlanResponse {
-    #[serde(rename = "VLAN_Num", default)]
-    pub vlan_num: u32,
-    #[serde(flatten)]
-    pub vlans: std::collections::BTreeMap<String, serde_json::Value>,
+    pub port_num: u32,
+    pub entries: Vec<TagVlanEntry>,
 }
 
 impl TagVlanResponse {
-    pub fn entries(&self) -> Vec<TagVlanEntry> {
-        self.vlans
-            .values()
-            .filter_map(|v| serde_json::from_value::<TagVlanEntry>(v.clone()).ok())
-            .collect()
-    }
-
     pub fn entry_for(&self, vid: u32) -> Option<TagVlanEntry> {
-        self.entries().into_iter().find(|e| e.vid == vid)
+        self.entries.iter().find(|e| e.vid == vid).cloned()
     }
 }
 
-// ---------------------------------------------------------------------------
-// IGMP
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

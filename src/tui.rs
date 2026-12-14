@@ -2406,7 +2406,7 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
     // field_idx 1 = Tagged Ports, 2 = Untagged Ports. Section label carries the VID.
     let tag_db = &current.tag_vlan;
     if let Some(db) = tag_db {
-        for e in db.entries() {
+        for e in &db.entries {
             fields.push(ConfigField {
                 label: format!("── VLAN {} ──", e.vid),
                 value: String::new(),
@@ -2416,10 +2416,13 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             });
             fields.push(ConfigField {
                 label: "  Tagged Ports".into(),
-                value: if e.tagged_ports.is_empty() {
-                    "-".to_string()
-                } else {
-                    e.tagged_ports.clone()
+                value: {
+                    let t = e.tagged_ports();
+                    if t.is_empty() {
+                        "-".to_string()
+                    } else {
+                        t
+                    }
                 },
                 is_header: false,
                 section_idx: s,
@@ -2427,10 +2430,13 @@ fn config_fields(app: &TuiApp) -> Vec<ConfigField> {
             });
             fields.push(ConfigField {
                 label: "  Untagged Ports".into(),
-                value: if e.untagged_ports.is_empty() {
-                    "-".to_string()
-                } else {
-                    e.untagged_ports.clone()
+                value: {
+                    let u = e.untagged_ports();
+                    if u.is_empty() {
+                        "-".to_string()
+                    } else {
+                        u
+                    }
                 },
                 is_header: false,
                 section_idx: s,
@@ -3274,21 +3280,25 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             return Ok(());
         }
         let db = client.get_tag_vlan()?;
-        let cur = db.entry_for(vid).unwrap_or_default();
-        let req = TagVlanRequest {
-            vid,
-            tagged_ports: Some(if field.field_idx == 1 {
-                val.clone()
-            } else {
-                cur.tagged_ports.clone()
-            }),
-            untagged_ports: Some(if field.field_idx == 2 {
-                val.clone()
-            } else {
-                cur.untagged_ports.clone()
-            }),
-            delete: false,
+        let cur = db.entry_for(vid);
+        let tagged = if field.field_idx == 1 {
+            Some(val.clone())
+        } else {
+            cur.as_ref().map(|e| e.tagged_ports())
         };
+        let untagged = if field.field_idx == 2 {
+            Some(val.clone())
+        } else {
+            cur.as_ref().map(|e| e.untagged_ports())
+        };
+        let req = TagVlanRequest::from_port_lists(
+            vid,
+            tagged.as_deref(),
+            untagged.as_deref(),
+            cur.as_ref(),
+            db.port_num,
+            false,
+        );
         client.set_tag_vlan(&req)?;
     }
     Ok(())
@@ -3418,17 +3428,30 @@ mod tests {
     #[test]
     fn tag_vlan_write_roundtrip_via_client() {
         let sd = mock_switch_data();
-        let req = TagVlanRequest {
-            vid: 20,
-            tagged_ports: Some("2,7,8".to_string()),
-            untagged_ports: Some("6".to_string()),
-            delete: false,
-        };
+        let req = TagVlanRequest::from_port_lists(20, Some("2,7,8"), Some("6"), None, 10, false);
         sd.client.set_tag_vlan(&req).unwrap();
         let db = sd.client.get_tag_vlan().unwrap();
         let e = db.entry_for(20).expect("VLAN 20 present after write");
-        assert_eq!(e.tagged_ports, "2,7,8");
-        assert_eq!(e.untagged_ports, "6");
+        assert_eq!(e.tagged_ports(), "2,7,8");
+        assert_eq!(e.untagged_ports(), "6");
+        // real wire field names are used
+        let j = serde_json::to_value(&req).unwrap();
+        assert_eq!(j["vlan_id"], 20);
+        assert!(j.get("port_states").is_some());
+        assert_eq!(j["port_states"][1], 2, "port 2 tagged");
+        assert_eq!(j["port_states"][5], 1, "port 6 untagged");
+        assert_eq!(j["port_pvids"][5], 20, "port 6 pvid set to 20");
+    }
+
+    #[test]
+    fn parse_tag_vlan_handles_real_sse_format() {
+        let raw = "data: {\"PortNum\":10}\n\ndata: {\"vlan_id\":1,\"vlan_name\":\"\",\"port_states\":[1,1,1,1,1,1,1,1,1,1],\"port_pvids\":[1,1,1,1,1,1,1,1,1,1]}\n\ndata: {\"vlan_id\":20,\"vlan_name\":\"secure\",\"port_states\":[0,0,0,0,0,0,2,0,0,0],\"port_pvids\":[1,1,1,1,1,1,1,1,1,1]}\n\n";
+        let db = crate::client::parse_tag_vlan(raw).unwrap();
+        assert_eq!(db.port_num, 10);
+        assert_eq!(db.entries.len(), 2);
+        let e20 = db.entry_for(20).unwrap();
+        assert_eq!(e20.tagged_ports(), "7");
+        assert_eq!(e20.untagged_ports(), "");
     }
 
     #[test]

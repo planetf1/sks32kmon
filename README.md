@@ -455,9 +455,9 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/planetf1/sks32kmon/rele
 
 | Issue | Impact | Mitigation |
 |---|---|---|
-| **`tag_vlan.json` / `port_lock_cfg.json` field names are assumed** | Neither response has been captured from real hardware; serde names follow firmware conventions. | Verify with `curl http://<switch>/tag_vlan.json` or the web UI before any `--live` write. |
+| **`tag_vlan.json` write format is inferred** | The GET response was captured live (SSE `data:` lines, `vlan_id`/`port_states`/`port_pvids`; fixed in 0.1.18), but the POST body field names are inferred from it, and `port_states` value 2 = tagged is inferred from the VLAN 1 default. | Verify with `show tag-vlan` after the first `--live` write. `port_lock_cfg.json` write names remain assumed. |
 
-Fixed in 0.1.17: full display coverage of port data — the TUI port rows now
+Fixed in 0.1.18: `tag_vlan.json` now parses the real captured format (SSE `data:` lines with `vlan_id`/`port_states`/`port_pvids` — the old assumed `VLAN_Num`/`TaggedPorts` shape never matched real hardware, so `show tag-vlan` errored on live switches). Writes use the captured field names; `port_states` 2 = tagged is still inferred — confirm once against the web UI.\n\nFixed in 0.1.17: full display coverage of port data — the TUI port rows now
 expose read-only link speed, EEE, SFP+ extras (ports 9/10) and all packet
 counters, and trunk priority / LACP timeout are shown and editable
 (`set trunk --priority/--lacp-timeout`; wire keys fixed to

@@ -664,74 +664,60 @@ fn test_null_fields_fail() {
 }
 
 // ---------------------------------------------------------------------------
-// TagVlanResponse / TagVlanRequest serde
+// TagVlanResponse / TagVlanEntry — real captured format (SSE data: lines,
+// vlan_id/vlan_name/port_states/port_pvids)
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_tag_vlan_response_deserialize_flatten() {
-    let json = r#"{
-        "VLAN_Num": 2,
-        "VLAN_1": { "VID": 1, "TaggedPorts": "", "UntaggedPorts": "1,2,3,4,5,6,7,8,9,10" },
-        "VLAN_20": { "VID": 20, "TaggedPorts": "2,7,8", "UntaggedPorts": "6" }
-    }"#;
-    let db: TagVlanResponse = serde_json::from_str(json).unwrap();
-    assert_eq!(db.vlan_num, 2);
-    assert_eq!(db.vlans.len(), 2);
-    let v20 = db.entry_for(20).expect("VLAN_20 present");
-    assert_eq!(v20.tagged_ports, "2,7,8");
-    assert_eq!(v20.untagged_ports, "6");
-    assert!(db.entry_for(99).is_none());
+fn test_tag_vlan_entry_real_capture_shape() {
+    let json = r#"{"vlan_id":20,"vlan_name":"secure","port_states":[0,0,0,0,0,0,2,0,0,0],"port_pvids":[1,1,1,1,1,1,20,1,1,1]}"#;
+    let e: TagVlanEntry = serde_json::from_str(json).unwrap();
+    assert_eq!(e.vid, 20);
+    assert_eq!(e.vlan_name, "secure");
+    assert_eq!(e.tagged_ports(), "7");
+    assert_eq!(e.untagged_ports(), "");
 }
 
 #[test]
-fn test_tag_vlan_response_unknown_top_level_keys_captured() {
-    // Unknown top-level keys land in the flattened map; VLAN_Num still parses
-    let json = r#"{"VLAN_Num": 1, "SomeOther": 5, "VLAN_1": {"VID": 1}}"#;
-    let db: TagVlanResponse = serde_json::from_str(json).unwrap();
-    assert_eq!(db.vlan_num, 1);
-    assert!(db.vlans.contains_key("VLAN_1"));
+fn test_tag_vlan_entry_vlan1_default() {
+    let json = r#"{"vlan_id":1,"vlan_name":"","port_states":[1,1,1,1,1,1,1,1,1,1],"port_pvids":[1,1,1,1,1,1,1,1,1,1]}"#;
+    let e: TagVlanEntry = serde_json::from_str(json).unwrap();
+    assert_eq!(e.untagged_ports(), "1,2,3,4,5,6,7,8,9,10");
+    assert_eq!(e.tagged_ports(), "");
 }
 
+// ---------------------------------------------------------------------------
+
 #[test]
-fn test_tag_vlan_request_serialize_skips_none_and_false() {
+fn test_tag_vlan_request_serialize_real_wire_names() {
     use sks3200::write_models::TagVlanRequest;
-    let req = TagVlanRequest {
-        vid: 20,
-        tagged_ports: Some("2,7,8".to_string()),
-        untagged_ports: None,
-        delete: false,
-    };
+    let req = TagVlanRequest::from_port_lists(20, Some("2,7,8"), Some("6"), None, 10, false);
     let v = serde_json::to_value(&req).unwrap();
-    assert_eq!(v["VID"], 20);
-    assert_eq!(v["TaggedPorts"], "2,7,8");
-    assert!(v.get("UntaggedPorts").is_none());
-    assert!(
-        v.get("Delete").is_none(),
-        "Delete must be skipped when false"
-    );
+    assert_eq!(v["vlan_id"], 20);
+    assert_eq!(v["port_states"][1], 2, "port 2 tagged");
+    assert_eq!(v["port_states"][6], 2, "port 7 tagged");
+    assert_eq!(v["port_states"][7], 2, "port 8 tagged");
+    assert_eq!(v["port_states"][5], 1, "port 6 untagged");
+    assert_eq!(v["port_states"][0], 0, "port 1 not a member");
+    assert_eq!(v["port_pvids"][5], 20, "port 6 pvid set to vid");
+    assert!(v.get("Delete").is_none(), "Delete skipped when false");
 }
 
 #[test]
 fn test_tag_vlan_request_serialize_delete() {
     use sks3200::write_models::TagVlanRequest;
-    let req = TagVlanRequest {
-        vid: 20,
-        tagged_ports: None,
-        untagged_ports: None,
-        delete: true,
-    };
+    let req = TagVlanRequest::from_port_lists(20, None, None, None, 10, true);
     let v = serde_json::to_value(&req).unwrap();
     assert_eq!(v["Delete"], true);
-    assert!(v.get("TaggedPorts").is_none());
-    assert!(v.get("UntaggedPorts").is_none());
+    assert_eq!(v["vlan_id"], 20);
 }
 
 #[test]
 fn test_tag_vlan_entry_default() {
     let e = TagVlanEntry::default();
     assert_eq!(e.vid, 0);
-    assert!(e.tagged_ports.is_empty());
-    assert!(e.untagged_ports.is_empty());
+    assert!(e.tagged_ports().is_empty());
+    assert!(e.untagged_ports().is_empty());
 }
 
 // ---------------------------------------------------------------------------

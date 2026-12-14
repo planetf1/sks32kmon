@@ -226,21 +226,24 @@ Index 0 is unused (1-indexed ports), indices 1-10 correspond to ports 1-10.
 ### 12b. Tagged VLAN Database
 
 **`GET /tag_vlan.json`** — implemented in CLI as `show tag-vlan`
-**`POST /tag_vlan.json`** — implemented as `set tag-vlan` (speculative write; confirm against web UI)
 
-Response shape (assumed, confirm with a live capture):
+Captured live (fw 2.0.0.3) — the response is SSE-style, one `data:` line per
+record: a `{"PortNum":10}` header, then one entry per VLAN:
 
 ```json
-{
-  "VLAN_Num": 1,
-  "VLAN_1": { "VID": 1, "TaggedPorts": "", "UntaggedPorts": "1,2,3,4,5,6,7,8,9,10" }
-}
+{"vlan_id":1,"vlan_name":"","port_states":[1,1,1,1,1,1,1,1,1,1],"port_pvids":[1,1,1,1,1,1,1,1,1,1]}
 ```
 
-Write body (`POST /tag_vlan.json`, speculative — confirm against web UI):
+`port_states[i]` = membership of port i+1: 0 = not a member, 1 = untagged
+(access), 2 = tagged (1/2 semantics inferred from the all-ports-untagged
+VLAN 1 default — confirm the tagged value against the web UI on first write).
+`port_pvids[i]` = the port's PVID while a member untagged.
+
+**`POST /tag_vlan.json`** — implemented as `set tag-vlan`. Write body uses the
+same field names (inferred from the GET capture, still not devtools-verified):
 
 ```json
-{ "VID": 20, "TaggedPorts": "2,7,8", "UntaggedPorts": "6" }
+{ "vlan_id": 20, "vlan_name": "", "port_states": [0,0,0,0,0,0,2,0,0,0], "port_pvids": [1,1,1,1,1,1,1,1,1,1] }
 ```
 
 Set `"Delete": true` to remove an entry. CLI: `set tag-vlan <vid> --tagged … --untagged … [--delete]`.

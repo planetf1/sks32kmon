@@ -438,24 +438,18 @@ impl MockSwitchClient {
             &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
         );
         let mut state = self.state.borrow_mut();
-        let key = format!("VLAN_{}", request.vid);
         if request.delete {
-            state.tag_vlan.vlans.remove(&key);
+            state.tag_vlan.entries.retain(|e| e.vid != request.vid);
         } else {
-            let mut entry = state.tag_vlan.entry_for(request.vid).unwrap_or_default();
-            entry.vid = request.vid;
-            if let Some(ref t) = request.tagged_ports {
-                entry.tagged_ports = t.clone();
-            }
-            if let Some(ref u) = request.untagged_ports {
-                entry.untagged_ports = u.clone();
-            }
-            state
-                .tag_vlan
-                .vlans
-                .insert(key, serde_json::to_value(entry).unwrap());
+            let entry = TagVlanEntry {
+                vid: request.vid,
+                vlan_name: request.vlan_name.clone().unwrap_or_default(),
+                port_states: request.port_states.clone().unwrap_or_default(),
+                port_pvids: request.port_pvids.clone().unwrap_or_default(),
+            };
+            state.tag_vlan.entries.retain(|e| e.vid != request.vid);
+            state.tag_vlan.entries.push(entry);
         }
-        state.tag_vlan.vlan_num = state.tag_vlan.vlans.len() as u32;
         Ok(WriteResponse {
             result: Some("success".to_string()),
         })
@@ -938,17 +932,16 @@ fn make_default_port_pvids() -> PortPvidsResponse {
 }
 
 fn make_default_tag_vlan() -> TagVlanResponse {
-    let mut vlans = std::collections::BTreeMap::new();
-    vlans.insert(
-        "VLAN_1".to_string(),
-        serde_json::to_value(TagVlanEntry {
+    // Real captured shape: VLAN 1 present, all ports untagged members
+    TagVlanResponse {
+        port_num: 10,
+        entries: vec![TagVlanEntry {
             vid: 1,
-            tagged_ports: String::new(),
-            untagged_ports: "1,2,3,4,5,6,7,8,9,10".to_string(),
-        })
-        .unwrap(),
-    );
-    TagVlanResponse { vlan_num: 1, vlans }
+            vlan_name: String::new(),
+            port_states: vec![1; 10],
+            port_pvids: vec![1; 10],
+        }],
+    }
 }
 
 fn mirror_disabled(id: u32) -> PortMirrorEntry {

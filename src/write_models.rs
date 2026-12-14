@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::models::PortMirrorEntry;
+use crate::models::TagVlanEntry;
 
 // ---------------------------------------------------------------------------
 // Common result wrapper — all write endpoints return this
@@ -238,17 +239,77 @@ pub struct VlanPortEntry {
 /// before using with `--live`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct TagVlanRequest {
-    #[serde(rename = "VID")]
+    #[serde(rename = "vlan_id")]
     pub vid: u32,
-    /// Comma-separated port list to carry tagged, e.g. "2,7,8"
-    #[serde(rename = "TaggedPorts", skip_serializing_if = "Option::is_none")]
-    pub tagged_ports: Option<String>,
-    /// Comma-separated port list to carry untagged (access)
-    #[serde(rename = "UntaggedPorts", skip_serializing_if = "Option::is_none")]
-    pub untagged_ports: Option<String>,
+    #[serde(rename = "vlan_name", skip_serializing_if = "Option::is_none")]
+    pub vlan_name: Option<String>,
+    /// Per-port membership (1-based ports, index 0 = port 1):
+    /// 0 = not a member, 1 = untagged, 2 = tagged
+    #[serde(rename = "port_states", skip_serializing_if = "Option::is_none")]
+    pub port_states: Option<Vec<u32>>,
+    #[serde(rename = "port_pvids", skip_serializing_if = "Option::is_none")]
+    pub port_pvids: Option<Vec<u32>>,
     /// When true, delete the VLAN entry instead of updating it
     #[serde(rename = "Delete", skip_serializing_if = "std::ops::Not::not")]
     pub delete: bool,
+}
+
+impl TagVlanRequest {
+    /// Build a write from CLI-style comma-separated port lists, using the
+    /// field names observed in a live `GET /tag_vlan.json` capture.
+    /// **Speculative**: the write format is inferred, not captured — verify
+    /// with `show tag-vlan` after the first live write.
+    pub fn from_port_lists(
+        vid: u32,
+        tagged: Option<&str>,
+        untagged: Option<&str>,
+        cur: Option<&TagVlanEntry>,
+        port_num: u32,
+        delete: bool,
+    ) -> Self {
+        let n = port_num.max(10) as usize;
+        let parse_list = |s: Option<&str>| -> Vec<u32> {
+            s.map(|s| {
+                s.split(',')
+                    .filter_map(|p| p.trim().parse::<u32>().ok())
+                    .filter(|p| *p >= 1 && (*p as usize) <= n)
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
+        let tagged_ports = parse_list(tagged);
+        let untagged_ports = parse_list(untagged);
+        let mut states: Vec<u32> = cur
+            .map(|e| {
+                let mut s = e.port_states.clone();
+                s.resize(n, 0);
+                s
+            })
+            .unwrap_or_else(|| vec![0; n]);
+        for p in &tagged_ports {
+            states[(*p - 1) as usize] = crate::models::PORT_STATE_TAGGED;
+        }
+        for p in &untagged_ports {
+            states[(*p - 1) as usize] = crate::models::PORT_STATE_UNTAGGED;
+        }
+        let mut pvids: Vec<u32> = cur
+            .map(|e| {
+                let mut v = e.port_pvids.clone();
+                v.resize(n, 1);
+                v
+            })
+            .unwrap_or_else(|| vec![1; n]);
+        for p in &untagged_ports {
+            pvids[(*p - 1) as usize] = vid;
+        }
+        Self {
+            vid,
+            vlan_name: cur.map(|e| e.vlan_name.clone()),
+            port_states: Some(states),
+            port_pvids: Some(pvids),
+            delete,
+        }
+    }
 }
 
 impl PortVlanRequest {
