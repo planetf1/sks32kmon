@@ -74,7 +74,10 @@ impl PortApplyFlatRequest {
         flow: &str,
     ) -> Result<Self, anyhow::Error> {
         if !(1..=8).contains(&port_id) {
-            anyhow::bail!("Flat port settings only apply to ports 1-8, got {}", port_id);
+            anyhow::bail!(
+                "Flat port settings only apply to ports 1-8, got {}",
+                port_id
+            );
         }
         Ok(Self {
             port_sts: status.to_string(),

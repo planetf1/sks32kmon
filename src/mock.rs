@@ -449,7 +449,10 @@ impl MockSwitchClient {
                         "Disable" => "Disabled".to_string(),
                         other => other.to_string(),
                     };
-                    cfg.spd_duplex_cfg = request.port_spd_duplex.replace(" Full", "Full").replace(" Half", "Half");
+                    cfg.spd_duplex_cfg = request
+                        .port_spd_duplex
+                        .replace(" Full", "Full")
+                        .replace(" Half", "Half");
                     cfg.flow_ctrl_cfg = request.flow_ctrl.clone();
                     cfg.flow_ctrl_actual = request.flow_ctrl.clone(); // mock: config = actual
                 }
@@ -1131,7 +1134,6 @@ fn mirror_disabled(id: u32) -> PortMirrorEntry {
 // ---------------------------------------------------------------------------
 // Mutation helpers (avoid repetitive per-port code)
 // ---------------------------------------------------------------------------
-
 
 fn set_port_stats(stats: &mut PortStatisticsResponse, port_id: u32, new: PortStats) {
     match port_id {

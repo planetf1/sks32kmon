@@ -1245,8 +1245,14 @@ mod ext_port_tests {
 
     #[test]
     fn test_normalize_port_write_value() {
-        assert_eq!(normalize_port_write_value("Port_Status", "Enabled"), "Enable");
-        assert_eq!(normalize_port_write_value("Port_Status", "Disabled"), "Disable");
+        assert_eq!(
+            normalize_port_write_value("Port_Status", "Enabled"),
+            "Enable"
+        );
+        assert_eq!(
+            normalize_port_write_value("Port_Status", "Disabled"),
+            "Disable"
+        );
         assert_eq!(
             normalize_port_write_value("Spd_Duplex_Cfg", "2500MbpsFull"),
             "2500Mbps Full"
