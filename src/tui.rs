@@ -3353,12 +3353,13 @@ fn apply_config_field(app: &mut TuiApp) -> Result<()> {
             ),
             _ => return Ok(()),
         };
-        let req = PortSettingsRequest {
-            port_status: status,
-            spd_duplex_cfg: speed,
-            flow_ctrl_cfg: flow,
-        };
-        client.set_port_settings(&PortSettingsApplyRequest::single_port(port_id, req)?)?;
+        let req = PortApplyFlatRequest::single_port(
+            port_id,
+            &normalize_port_write_value("Port_Status", status.as_deref().unwrap_or("Enable")),
+            &normalize_port_write_value("Spd_Duplex_Cfg", speed.as_deref().unwrap_or("Auto")),
+            flow.as_deref().unwrap_or("On"),
+        )?;
+        client.set_port_settings_flat(&req)?;
     } else if (12..=21).contains(&s) {
         // VLAN
         let port_id = (s - 11) as u32;

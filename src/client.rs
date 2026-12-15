@@ -290,6 +290,16 @@ impl SwitchClient {
         self.post_json("apply_user_port_setting.json", &body)
     }
 
+    /// Apply port settings to electrical ports 1-8 — `POST /apply_user_port_setting.json`
+    /// Uses the flat wire format confirmed from the official web UI (FW 2.0.0.3):
+    /// `{"port_sts":"Enable","port_spd_duplex":"2500Mbps Full","flow_ctrl":"On","port_num":1,"port_list":["1"]}`.
+    /// The server returns 200 even for the wrong (per-port object) shape, so the
+    /// flat format is required for the change to actually take effect.
+    pub fn set_port_settings_flat(&self, request: &PortApplyFlatRequest) -> Result<WriteResponse> {
+        let body = serde_json::to_value(request)?;
+        self.post_json("apply_user_port_setting.json", &body)
+    }
+
     /// Apply SFP+ extended port settings — `POST /apply_ext_port_setting.json`
     pub fn set_ext_port_settings(&self, request: &ExtPortSettingRequest) -> Result<WriteResponse> {
         let body = serde_json::to_value(request)?;
@@ -1219,10 +1229,11 @@ mod ext_port_tests {
 
     #[test]
     fn test_ext_port_setting_wire_format() {
-        let req = ExtPortSettingRequest::single_port(9, "Enabled", "Auto", "On").unwrap();
+        // UI write-side spellings: "Enable"/"Disable", "2500Mbps Full" (with space)
+        let req = ExtPortSettingRequest::single_port(9, "Enable", "2500Mbps Full", "On").unwrap();
         let v = serde_json::to_value(&req).unwrap();
-        assert_eq!(v["port_sts"], serde_json::json!(["Enabled"]));
-        assert_eq!(v["port_spd_duplex"], serde_json::json!(["Auto"]));
+        assert_eq!(v["port_sts"], serde_json::json!(["Enable"]));
+        assert_eq!(v["port_spd_duplex"], serde_json::json!(["2500Mbps Full"]));
         assert_eq!(v["flow_ctrl"], serde_json::json!(["On"]));
         assert_eq!(v["mode"], serde_json::json!([0]));
         assert_eq!(v["port_list"], serde_json::json!(["9"]));
@@ -1230,6 +1241,30 @@ mod ext_port_tests {
 
     #[test]
     fn test_ext_port_rejects_non_sfp() {
-        assert!(ExtPortSettingRequest::single_port(5, "Enabled", "Auto", "On").is_err());
+        assert!(ExtPortSettingRequest::single_port(5, "Enable", "Auto", "On").is_err());
+    }
+
+    #[test]
+    fn test_port_apply_flat_wire_format() {
+        // Confirmed live on FW 2.0.0.3: flat body, scalar fields, port_list of ids.
+        let req = PortApplyFlatRequest::single_port(2, "Enable", "2500Mbps Full", "On").unwrap();
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["port_sts"], "Enable");
+        assert_eq!(v["port_spd_duplex"], "2500Mbps Full");
+        assert_eq!(v["flow_ctrl"], "On");
+        assert_eq!(v["port_num"], 1);
+        assert_eq!(v["port_list"], serde_json::json!(["2"]));
+        assert!(PortApplyFlatRequest::single_port(9, "Enable", "Auto", "On").is_err());
+    }
+
+    #[test]
+    fn test_normalize_port_write_value() {
+        assert_eq!(normalize_port_write_value("Port_Status", "Enabled"), "Enable");
+        assert_eq!(normalize_port_write_value("Port_Status", "Disabled"), "Disable");
+        assert_eq!(
+            normalize_port_write_value("Spd_Duplex_Cfg", "2500MbpsFull"),
+            "2500Mbps Full"
+        );
+        assert_eq!(normalize_port_write_value("Spd_Duplex_Cfg", "Auto"), "Auto");
     }
 }

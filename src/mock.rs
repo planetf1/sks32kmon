@@ -421,6 +421,40 @@ impl MockSwitchClient {
         })
     }
 
+    /// `POST /apply_user_port_setting.json` (flat format, electrical ports 1-8)
+    pub fn set_port_settings_flat(&self, request: &PortApplyFlatRequest) -> Result<WriteResponse> {
+        self.check_session()?;
+        self.log_write(
+            "set_port_settings_flat",
+            &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
+        );
+        let mut state = self.state.borrow_mut();
+        for id in &request.port_list {
+            if let Ok(n) = id.parse::<u32>() {
+                let cfg = match n {
+                    1 => Some(&mut state.port_settings.port_1),
+                    2 => Some(&mut state.port_settings.port_2),
+                    3 => Some(&mut state.port_settings.port_3),
+                    4 => Some(&mut state.port_settings.port_4),
+                    5 => Some(&mut state.port_settings.port_5),
+                    6 => Some(&mut state.port_settings.port_6),
+                    7 => Some(&mut state.port_settings.port_7),
+                    8 => Some(&mut state.port_settings.port_8),
+                    _ => None,
+                };
+                if let Some(cfg) = cfg {
+                    cfg.port_status = request.port_sts.clone();
+                    cfg.spd_duplex_cfg = request.port_spd_duplex.clone();
+                    cfg.flow_ctrl_cfg = request.flow_ctrl.clone();
+                    cfg.flow_ctrl_actual = request.flow_ctrl.clone(); // mock: config = actual
+                }
+            }
+        }
+        Ok(WriteResponse {
+            result: Some("success".to_string()),
+        })
+    }
+
     pub fn set_port_settings(&self, request: &PortSettingsApplyRequest) -> Result<WriteResponse> {
         self.check_session()?;
         self.log_write(

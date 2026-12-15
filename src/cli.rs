@@ -211,8 +211,8 @@ pub enum SetCommand {
         /// Port admin status: enabled or disabled
         #[arg(long, value_parser = ["enabled", "disabled"])]
         status: Option<String>,
-        /// Speed/duplex: auto, 100, 1000, 2500
-        #[arg(long, value_parser = ["auto", "100", "1000", "2500"])]
+        /// Speed/duplex: auto, 10, 100, 1000, 2500, 10000
+        #[arg(long, value_parser = ["auto", "10", "100", "1000", "2500", "10000"])]
         speed: Option<String>,
         /// Flow control: on or off
         #[arg(long, value_parser = ["on", "off"])]
@@ -1673,31 +1673,40 @@ fn cmd_port_set(
     speed: Option<&str>,
     flow: Option<&str>,
 ) -> Result<()> {
-    let mut settings = PortSettingsRequest::default();
-
-    if let Some(s) = status {
-        settings.port_status = Some(match s {
-            "enabled" => "Enabled".to_string(),
-            "disabled" => "Disabled".to_string(),
+    // Wire values confirmed against the official web UI (FW 2.0.0.3):
+    // status "Enable"/"Disable", speed "NNNMbps Full" (with a space), flow "On"/"Off".
+    fn map_status(s: &str) -> Result<String> {
+        Ok(match s {
+            "enabled" => "Enable".to_string(),
+            "disabled" => "Disable".to_string(),
             _ => anyhow::bail!("Invalid status: {}. Use 'enabled' or 'disabled'.", s),
-        });
+        })
     }
-    if let Some(s) = speed {
-        settings.spd_duplex_cfg = Some(match s {
+    fn map_speed(s: &str) -> Result<String> {
+        Ok(match s {
             "auto" => "Auto".to_string(),
-            "100" => "100MbpsFull".to_string(),
-            "1000" => "1000MbpsFull".to_string(),
-            "2500" => "2500MbpsFull".to_string(),
+            "10" => "10Mbps Full".to_string(),
+            "100" => "100Mbps Full".to_string(),
+            "1000" => "1000Mbps Full".to_string(),
+            "2500" => "2500Mbps Full".to_string(),
+            "10000" => "10Gbps Full".to_string(),
             _ => anyhow::bail!("Invalid speed: {}", s),
-        });
+        })
     }
-    if let Some(f) = flow {
-        settings.flow_ctrl_cfg = Some(match f {
+    fn map_flow(f: &str) -> Result<String> {
+        Ok(match f {
             "on" => "On".to_string(),
             "off" => "Off".to_string(),
             _ => anyhow::bail!("Invalid flow control: {}", f),
-        });
+        })
     }
+    let status_val = status.map(map_status).transpose()?;
+    let speed_val = speed.map(map_speed).transpose()?;
+    let flow_val = flow.map(map_flow).transpose()?;
+
+    // Normalize a GET-side value ("Enabled", "2500MbpsFull") to the write-side
+    // spelling the web UI posts ("Enable", "2500Mbps Full").
+    let to_write_val = |key: &str, v: &str| normalize_port_write_value(key, v);
 
     // SFP+ ports (9-10) use a different endpoint with flat array format
     if (9..=10).contains(&port) {
@@ -1706,27 +1715,19 @@ fn cmd_port_set(
             .as_ref()
             .and_then(|ps| ps.ports().get((port - 1) as usize).cloned());
         let get_cfg = |key: &str| -> String {
-            cur_port
-                .as_ref()
-                .and_then(|p| p.raw.get(key))
-                .and_then(|v| v.as_str())
-                .unwrap_or("Auto")
-                .to_string()
+            let v = cur_port.as_ref().map(|p| match key {
+                "Port_Status" => p.port_status.as_str(),
+                "Spd_Duplex_Cfg" => p.spd_duplex_cfg.as_str(),
+                "Flow_Ctrl_Cfg" => p.flow_ctrl_cfg.as_str(),
+                _ => "Auto",
+            });
+            to_write_val(key, v.unwrap_or("Auto"))
         };
         let ext_req = ExtPortSettingRequest::single_port(
             port,
-            settings
-                .port_status
-                .as_deref()
-                .unwrap_or(&get_cfg("Port_Status")),
-            settings
-                .spd_duplex_cfg
-                .as_deref()
-                .unwrap_or(&get_cfg("Spd_Duplex_Cfg")),
-            settings
-                .flow_ctrl_cfg
-                .as_deref()
-                .unwrap_or(&get_cfg("Flow_Ctrl_Cfg")),
+            status_val.as_deref().unwrap_or(&get_cfg("Port_Status")),
+            speed_val.as_deref().unwrap_or(&get_cfg("Spd_Duplex_Cfg")),
+            flow_val.as_deref().unwrap_or(&get_cfg("Flow_Ctrl_Cfg")),
         )?;
         if json {
             println!("{}", serde_json::to_string_pretty(&ext_req)?);
@@ -1749,8 +1750,29 @@ fn cmd_port_set(
         return Ok(());
     }
 
-    let request = PortSettingsApplyRequest::single_port(port, settings)
-        .context("Failed to build port settings request")?;
+    // Electrical ports 1-8: flat wire format confirmed from the official web UI
+    // (FW 2.0.0.3). The per-port object shape is accepted with HTTP 200 but silently
+    // ignored by the switch, so the flat format is required.
+    let cur = client.get_port_settings().ok();
+    let cur_port = cur
+        .as_ref()
+        .and_then(|ps| ps.ports().get((port - 1) as usize).cloned());
+    let cur_cfg = |key: &str| -> String {
+        let v = cur_port.as_ref().map(|p| match key {
+            "Port_Status" => p.port_status.as_str(),
+            "Spd_Duplex_Cfg" => p.spd_duplex_cfg.as_str(),
+            "Flow_Ctrl_Cfg" => p.flow_ctrl_cfg.as_str(),
+            _ => "Auto",
+        });
+        to_write_val(key, v.unwrap_or("Auto"))
+    };
+    let request = PortApplyFlatRequest::single_port(
+        port,
+        status_val.as_deref().unwrap_or(&cur_cfg("Port_Status")),
+        speed_val.as_deref().unwrap_or(&cur_cfg("Spd_Duplex_Cfg")),
+        flow_val.as_deref().unwrap_or(&cur_cfg("Flow_Ctrl_Cfg")),
+    )
+    .context("Failed to build port settings request")?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&request)?);
@@ -1766,7 +1788,7 @@ fn cmd_port_set(
         );
     }
 
-    let resp = client.set_port_settings(&request)?;
+    let resp = client.set_port_settings_flat(&request)?;
     if resp.is_success() {
         println!("  {} Port {} settings updated", "✓".green(), port);
         if client.is_mock() {
@@ -2761,6 +2783,16 @@ fn cmd_eee_set(client: &ApiClient, json: bool, port: u32, state: &str) -> Result
     }
     if client.is_mock() {
         println!(" {} EEE port P{} = {}", "◌ MOCK".yellow(), port, state);
+    }
+    // FW 2.0.0.3 removed the EEE page from the web UI and POST /eee_config.json
+    // rejects every known body shape ("Missing port enable array" / "Invalid
+    // request body data"), so a live write cannot be issued reliably.
+    if !client.is_mock() {
+        anyhow::bail!(
+            "EEE write is not supported on firmware 2.0.0.3: the web UI page is removed \
+             and POST /eee_config.json rejects all known request formats. \
+             'show eee' still reports the negotiated state."
+        );
     }
     let resp = client.set_eee(port, enable)?;
     if resp.is_success() {

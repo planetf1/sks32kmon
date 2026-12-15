@@ -144,6 +144,71 @@ impl PortSettingsApplyRequest {
     }
 }
 
+/// Flat body for `POST /apply_user_port_setting.json` (electrical ports 1-8).
+/// Confirmed against official web UI (FW 2.0.0.3): scalar fields plus a
+/// `port_list` of port-id strings; `port_num` is the number of selected ports.
+/// Field values use the UI's exact spelling: "Enable"/"Disable",
+/// "Auto", "10Mbps Half", "10Mbps Full", "100Mbps Half", "100Mbps Full",
+/// "1000Mbps Full", "2500Mbps Full", "10Gbps Full" (note the space before
+/// the duplex), and flow "On"/"Off".
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct PortApplyFlatRequest {
+    #[serde(rename = "port_sts")]
+    pub port_sts: String,
+    #[serde(rename = "port_spd_duplex")]
+    pub port_spd_duplex: String,
+    #[serde(rename = "flow_ctrl")]
+    pub flow_ctrl: String,
+    #[serde(rename = "port_num")]
+    pub port_num: u32,
+    #[serde(rename = "port_list")]
+    pub port_list: Vec<String>,
+}
+
+impl PortApplyFlatRequest {
+    /// Build a request for a single electrical port (1-8).
+    pub fn single_port(
+        port_id: u32,
+        status: &str,
+        speed: &str,
+        flow: &str,
+    ) -> Result<Self, anyhow::Error> {
+        if !(1..=8).contains(&port_id) {
+            anyhow::bail!("Flat port settings only apply to ports 1-8, got {}", port_id);
+        }
+        Ok(Self {
+            port_sts: status.to_string(),
+            port_spd_duplex: speed.to_string(),
+            flow_ctrl: flow.to_string(),
+            port_num: 1,
+            port_list: vec![port_id.to_string()],
+        })
+    }
+}
+
+/// Normalize a GET-side port value ("Enabled", "2500MbpsFull") to the write-side
+/// spelling the official web UI posts ("Enable", "2500Mbps Full").
+pub fn normalize_port_write_value(key: &str, v: &str) -> String {
+    match key {
+        "Port_Status" => match v {
+            "Enabled" => "Enable".to_string(),
+            "Disabled" => "Disable".to_string(),
+            other => other.to_string(),
+        },
+        "Spd_Duplex_Cfg" => match v {
+            "10MbpsHalf" => "10Mbps Half".to_string(),
+            "10MbpsFull" => "10Mbps Full".to_string(),
+            "100MbpsHalf" => "100Mbps Half".to_string(),
+            "100MbpsFull" => "100Mbps Full".to_string(),
+            "1000MbpsFull" => "1000Mbps Full".to_string(),
+            "2500MbpsFull" => "2500Mbps Full".to_string(),
+            "10GbpsFull" => "10Gbps Full".to_string(),
+            other => other.to_string(),
+        },
+        _ => v.to_string(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // SFP+ extended port settings (ports 9-10)
 // ---------------------------------------------------------------------------
