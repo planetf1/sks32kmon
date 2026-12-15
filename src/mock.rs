@@ -443,37 +443,18 @@ impl MockSwitchClient {
                     _ => None,
                 };
                 if let Some(cfg) = cfg {
-                    cfg.port_status = request.port_sts.clone();
-                    cfg.spd_duplex_cfg = request.port_spd_duplex.clone();
+                    // store display-side spellings so GET matches real hardware
+                    cfg.port_status = match request.port_sts.as_str() {
+                        "Enable" => "Enabled".to_string(),
+                        "Disable" => "Disabled".to_string(),
+                        other => other.to_string(),
+                    };
+                    cfg.spd_duplex_cfg = request.port_spd_duplex.replace(" Full", "Full").replace(" Half", "Half");
                     cfg.flow_ctrl_cfg = request.flow_ctrl.clone();
                     cfg.flow_ctrl_actual = request.flow_ctrl.clone(); // mock: config = actual
                 }
             }
         }
-        Ok(WriteResponse {
-            result: Some("success".to_string()),
-        })
-    }
-
-    pub fn set_port_settings(&self, request: &PortSettingsApplyRequest) -> Result<WriteResponse> {
-        self.check_session()?;
-        self.log_write(
-            "set_port_settings",
-            &serde_json::to_string(request).unwrap_or_else(|e| format!("<serialize error: {}>", e)),
-        );
-        let mut state = self.state.borrow_mut();
-
-        apply_port_setting_to_cfg(&mut state.port_settings.port_1, &request.port_1);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_2, &request.port_2);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_3, &request.port_3);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_4, &request.port_4);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_5, &request.port_5);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_6, &request.port_6);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_7, &request.port_7);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_8, &request.port_8);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_9, &request.port_9);
-        apply_port_setting_to_cfg(&mut state.port_settings.port_10, &request.port_10);
-
         Ok(WriteResponse {
             result: Some("success".to_string()),
         })
@@ -1151,20 +1132,6 @@ fn mirror_disabled(id: u32) -> PortMirrorEntry {
 // Mutation helpers (avoid repetitive per-port code)
 // ---------------------------------------------------------------------------
 
-fn apply_port_setting_to_cfg(cfg: &mut PortCfg, update: &Option<PortSettingsRequest>) {
-    if let Some(u) = update {
-        if let Some(ref v) = u.port_status {
-            cfg.port_status = v.clone();
-        }
-        if let Some(ref v) = u.spd_duplex_cfg {
-            cfg.spd_duplex_cfg = v.clone();
-        }
-        if let Some(ref v) = u.flow_ctrl_cfg {
-            cfg.flow_ctrl_cfg = v.clone();
-            cfg.flow_ctrl_actual = v.clone(); // mock: config = actual
-        }
-    }
-}
 
 fn set_port_stats(stats: &mut PortStatisticsResponse, port_id: u32, new: PortStats) {
     match port_id {
@@ -1227,15 +1194,8 @@ mod tests {
     #[test]
     fn test_mock_set_port_status() {
         let client = MockSwitchClient::new("192.168.1.1", "admin", "admin");
-        let req = PortSettingsApplyRequest::single_port(
-            1,
-            PortSettingsRequest {
-                port_status: Some("Disabled".to_string()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let resp = client.set_port_settings(&req).unwrap();
+        let req = PortApplyFlatRequest::single_port(1, "Disable", "Auto", "On").unwrap();
+        let resp = client.set_port_settings_flat(&req).unwrap();
         assert!(resp.is_success());
 
         let ports = client.get_port_settings().unwrap();

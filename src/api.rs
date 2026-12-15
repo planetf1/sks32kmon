@@ -246,14 +246,6 @@ impl ApiClient {
         }
     }
 
-    /// `POST /apply_user_port_setting.json` — apply port settings
-    pub fn set_port_settings(&self, request: &PortSettingsApplyRequest) -> Result<WriteResponse> {
-        match self {
-            ApiClient::Real(c) => c.set_port_settings(request),
-            ApiClient::Mock(c) => c.set_port_settings(request),
-        }
-    }
-
     /// `POST /apply_user_port_setting.json` — flat wire format (electrical ports 1-8),
     /// confirmed against the official web UI on FW 2.0.0.3.
     pub fn set_port_settings_flat(&self, request: &PortApplyFlatRequest) -> Result<WriteResponse> {

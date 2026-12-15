@@ -283,13 +283,6 @@ impl SwitchClient {
         self.post_json("set_des.json", &body)
     }
 
-    /// Apply port settings — `POST /apply_user_port_setting.json`
-    /// **Confidence: likely** (inferred from GET response shape)
-    pub fn set_port_settings(&self, request: &PortSettingsApplyRequest) -> Result<WriteResponse> {
-        let body = serde_json::to_value(request)?;
-        self.post_json("apply_user_port_setting.json", &body)
-    }
-
     /// Apply port settings to electrical ports 1-8 — `POST /apply_user_port_setting.json`
     /// Uses the flat wire format confirmed from the official web UI (FW 2.0.0.3):
     /// `{"port_sts":"Enable","port_spd_duplex":"2500Mbps Full","flow_ctrl":"On","port_num":1,"port_list":["1"]}`.
@@ -592,9 +585,28 @@ impl SwitchClient {
         // 1. Description (lowest risk)
         self.set_description(&snapshot.system_info.des)?;
 
-        // 2. Port settings
-        let port_req = port_settings_response_to_apply(&snapshot.port_settings);
-        self.set_port_settings(&port_req)?;
+        // 2. Port settings (flat per-port writes; electrical 1-8 use
+        // apply_user_port_setting.json, SFP+ 9-10 use apply_ext_port_setting.json)
+        for p in snapshot.port_settings.ports() {
+            let id: u32 = p.port_id.parse().unwrap_or(0);
+            if (1..=8).contains(&id) {
+                let req = PortApplyFlatRequest::single_port(
+                    id,
+                    &normalize_port_write_value("Port_Status", &p.port_status),
+                    &normalize_port_write_value("Spd_Duplex_Cfg", &p.spd_duplex_cfg),
+                    &p.flow_ctrl_cfg,
+                )?;
+                self.set_port_settings_flat(&req)?;
+            } else if (9..=10).contains(&id) {
+                let req = ExtPortSettingRequest::single_port(
+                    id,
+                    &normalize_port_write_value("Port_Status", &p.port_status),
+                    &normalize_port_write_value("Spd_Duplex_Cfg", &p.spd_duplex_cfg),
+                    &p.flow_ctrl_cfg,
+                )?;
+                self.set_ext_port_settings(&req)?;
+            }
+        }
 
         // 3. VLAN (batch write applies one pvid/frame-type to a port list,
         // so restore each port individually)
@@ -948,32 +960,6 @@ pub fn parse_static_mac_entries(raw: &str) -> Result<Vec<StaticMacEntry>> {
 // ---------------------------------------------------------------------------
 // Restore helpers — convert read response types to write request types
 // ---------------------------------------------------------------------------
-
-/// Build a `PortSettingsApplyRequest` from a `PortSettingsResponse`.
-fn port_settings_response_to_apply(resp: &PortSettingsResponse) -> PortSettingsApplyRequest {
-    fn to_req(cfg: &PortCfg) -> PortSettingsRequest {
-        PortSettingsRequest {
-            port_status: Some(cfg.port_status.clone()),
-            spd_duplex_cfg: Some(cfg.spd_duplex_cfg.clone()),
-            flow_ctrl_cfg: Some(cfg.flow_ctrl_cfg.clone()),
-        }
-    }
-
-    PortSettingsApplyRequest {
-        port_num: Some(resp.port_num.clone()),
-        port_mode: Some(resp.port_mode.clone()),
-        port_1: Some(to_req(&resp.port_1)),
-        port_2: Some(to_req(&resp.port_2)),
-        port_3: Some(to_req(&resp.port_3)),
-        port_4: Some(to_req(&resp.port_4)),
-        port_5: Some(to_req(&resp.port_5)),
-        port_6: Some(to_req(&resp.port_6)),
-        port_7: Some(to_req(&resp.port_7)),
-        port_8: Some(to_req(&resp.port_8)),
-        port_9: Some(to_req(&resp.port_9)),
-        port_10: Some(to_req(&resp.port_10)),
-    }
-}
 
 /// Build a `PortMirrorRequest` from a `PortMirrorResponse`.
 fn port_mirror_response_to_write_request(resp: &PortMirrorResponse) -> PortMirrorWriteRequest {
