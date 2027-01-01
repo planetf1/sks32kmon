@@ -66,11 +66,11 @@ pub struct Args {
     pub json: bool,
 
     /// Preview write operations without applying (mock only, no real changes)
-    #[arg(long = "dry-run")]
+    #[arg(long = "dry-run", global = true)]
     pub dry_run: bool,
 
     /// Skip confirmation prompts for destructive operations
-    #[arg(long = "yes", short = 'y')]
+    #[arg(long = "yes", short = 'y', global = true)]
     pub yes: bool,
 
     /// Force mock mode for all commands (safe sandbox for testing)
@@ -657,6 +657,7 @@ fn run_command_on(
             } => cmd_stp_set(
                 client,
                 json,
+                yes,
                 action.as_deref(),
                 mode.as_deref(),
                 *port,
@@ -2045,9 +2046,18 @@ fn cmd_storm_set(
     Ok(())
 }
 
+/// FW 2.0.0.3 wedges when STP is enabled: hardware ports stop forwarding user
+/// traffic while the management CPU stays reachable, and the control plane
+/// reports STP "Disabled" (observed 2027-01-01; recovery required a reboot).
+/// Returns true when an STP enable must be refused unless `--yes` was passed.
+pub fn stp_enable_needs_confirmation(fw_ver: &str, yes: bool) -> bool {
+    fw_ver.starts_with("2.0.0.3") && !yes
+}
+
 fn cmd_stp_set(
     client: &ApiClient,
     json: bool,
+    yes: bool,
     action: Option<&str>,
     mode: Option<&str>,
     port: Option<u32>,
@@ -2085,6 +2095,31 @@ fn cmd_stp_set(
     if json {
         println!("{}", serde_json::to_string_pretty(&request)?);
         return Ok(());
+    }
+
+    // Guard: FW 2.0.0.3 wedges on STP enable (see stp_enable_needs_confirmation).
+    if client.is_real() && action == Some("enable") {
+        let fw_ver = client
+            .get_system_info()
+            .map(|info| info.fw_ver)
+            .unwrap_or_default();
+        if stp_enable_needs_confirmation(&fw_ver, yes) {
+            anyhow::bail!(
+                "Refusing to enable STP on firmware {}: on FW 2.0.0.3 enabling STP can \
+                 wedge the switch (ports stop forwarding user traffic while management \
+                 stays reachable; recovery requires a reboot). Re-run with --yes only if \
+                 you accept that risk.",
+                fw_ver
+            );
+        }
+        if fw_ver.starts_with("2.0.0.3") {
+            eprintln!(
+                "{} WARNING: enabling STP on FW {} has wedged switches before — if the \
+                 switch stops forwarding user traffic, reboot it to recover.",
+                "⚠".yellow(),
+                fw_ver
+            );
+        }
     }
 
     if client.is_mock() {

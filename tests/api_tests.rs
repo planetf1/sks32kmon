@@ -835,6 +835,47 @@ mod cli_tests {
         // here we only assert parsing accepts a numeric vid positionally.
         assert!(Args::try_parse_from(["sks3200", "set", "tag-vlan", "abc"]).is_err());
     }
+
+    #[test]
+    fn test_cli_args_yes_after_subcommand_parses() {
+        // `yes` is a global arg: documented as `reboot --yes`, must parse after
+        // the subcommand (previously rejected — only worked before it).
+        let args = Args::try_parse_from(["sks3200", "-s", "office", "reboot", "--yes"]).unwrap();
+        assert!(args.yes);
+        let args = Args::try_parse_from(["sks3200", "reboot", "-y"]).unwrap();
+        assert!(args.yes);
+    }
+
+    #[test]
+    fn test_cli_args_dry_run_after_subcommand_parses() {
+        // Help examples show `--dry-run` after the subcommand; must parse there.
+        let args = Args::try_parse_from([
+            "sks3200",
+            "-s",
+            "office",
+            "set",
+            "port",
+            "1",
+            "--status",
+            "disabled",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(args.dry_run);
+    }
+
+    #[test]
+    fn test_stp_enable_guard_fw_2_0_0_3() {
+        use sks3200::cli::stp_enable_needs_confirmation;
+        // FW 2.0.0.3 wedges on STP enable: refuse without --yes...
+        assert!(stp_enable_needs_confirmation("2.0.0.3", false));
+        // ...allow with explicit --yes...
+        assert!(!stp_enable_needs_confirmation("2.0.0.3", true));
+        // ...and never block other/unknown firmware.
+        assert!(!stp_enable_needs_confirmation("2.0.0.4", false));
+        assert!(!stp_enable_needs_confirmation("1.0.0.0", false));
+        assert!(!stp_enable_needs_confirmation("", false));
+    }
 }
 
 // ---------------------------------------------------------------------------
