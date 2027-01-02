@@ -2054,6 +2054,7 @@ pub fn stp_enable_needs_confirmation(fw_ver: &str, yes: bool) -> bool {
     fw_ver.starts_with("2.0.0.3") && !yes
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_stp_set(
     client: &ApiClient,
     json: bool,
@@ -2099,10 +2100,10 @@ fn cmd_stp_set(
 
     // Guard: FW 2.0.0.3 wedges on STP enable (see stp_enable_needs_confirmation).
     if client.is_real() && action == Some("enable") {
-        let fw_ver = client
-            .get_system_info()
-            .map(|info| info.fw_ver)
-            .unwrap_or_default();
+        let fw_ver = match client.get_system_info() {
+            Ok(info) => info.fw_ver,
+            Err(_) => String::new(),
+        };
         if stp_enable_needs_confirmation(&fw_ver, yes) {
             anyhow::bail!(
                 "Refusing to enable STP on firmware {}: on FW 2.0.0.3 enabling STP can \
