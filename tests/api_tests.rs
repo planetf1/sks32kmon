@@ -884,7 +884,10 @@ mod cli_tests {
         // `json` is global like yes/dry-run: must parse after the subcommand.
         let args = Args::try_parse_from(["sks3200", "show", "ports", "--json"]).unwrap();
         assert!(args.json);
-        let args = Args::try_parse_from(["sks3200", "-s", "office", "set", "stp", "--action", "enable", "-j"]).unwrap();
+        let args = Args::try_parse_from([
+            "sks3200", "-s", "office", "set", "stp", "--action", "enable", "-j",
+        ])
+        .unwrap();
         assert!(args.json);
     }
 
@@ -895,7 +898,8 @@ mod cli_tests {
         assert!(args.yes);
         let args = Args::try_parse_from(["sks3200", "restore", "backup.json", "--yes"]).unwrap();
         assert!(args.yes);
-        let args = Args::try_parse_from(["sks3200", "set", "stp", "--action", "enable", "--yes"]).unwrap();
+        let args =
+            Args::try_parse_from(["sks3200", "set", "stp", "--action", "enable", "--yes"]).unwrap();
         assert!(args.yes);
     }
 }
