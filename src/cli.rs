@@ -62,7 +62,7 @@ pub struct Args {
     pub password: Option<String>,
 
     /// Output raw JSON
-    #[arg(short = 'j', long = "json")]
+    #[arg(short = 'j', long = "json", global = true)]
     pub json: bool,
 
     /// Preview write operations without applying (mock only, no real changes)
@@ -2050,8 +2050,9 @@ fn cmd_storm_set(
 /// traffic while the management CPU stays reachable, and the control plane
 /// reports STP "Disabled" (observed 2027-01-01; recovery required a reboot).
 /// Returns true when an STP enable must be refused unless `--yes` was passed.
+/// Exact match on purpose: a prefix match would also catch e.g. "2.0.0.30".
 pub fn stp_enable_needs_confirmation(fw_ver: &str, yes: bool) -> bool {
-    fw_ver.starts_with("2.0.0.3") && !yes
+    fw_ver.trim() == "2.0.0.3" && !yes
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2113,7 +2114,7 @@ fn cmd_stp_set(
                 fw_ver
             );
         }
-        if fw_ver.starts_with("2.0.0.3") {
+        if fw_ver.trim() == "2.0.0.3" {
             eprintln!(
                 "{} WARNING: enabling STP on FW {} has wedged switches before — if the \
                  switch stops forwarding user traffic, reboot it to recover.",

@@ -871,10 +871,32 @@ mod cli_tests {
         assert!(stp_enable_needs_confirmation("2.0.0.3", false));
         // ...allow with explicit --yes...
         assert!(!stp_enable_needs_confirmation("2.0.0.3", true));
-        // ...and never block other/unknown firmware.
+        // ...and never block other/unknown firmware (exact match, so
+        // "2.0.0.30" must NOT be caught by a prefix comparison).
         assert!(!stp_enable_needs_confirmation("2.0.0.4", false));
+        assert!(!stp_enable_needs_confirmation("2.0.0.30", false));
         assert!(!stp_enable_needs_confirmation("1.0.0.0", false));
         assert!(!stp_enable_needs_confirmation("", false));
+    }
+
+    #[test]
+    fn test_cli_args_json_after_subcommand_parses() {
+        // `json` is global like yes/dry-run: must parse after the subcommand.
+        let args = Args::try_parse_from(["sks3200", "show", "ports", "--json"]).unwrap();
+        assert!(args.json);
+        let args = Args::try_parse_from(["sks3200", "-s", "office", "set", "stp", "--action", "enable", "-j"]).unwrap();
+        assert!(args.json);
+    }
+
+    #[test]
+    fn test_cli_args_yes_on_other_destructive_commands() {
+        // factory-reset / restore also document "requires --yes".
+        let args = Args::try_parse_from(["sks3200", "factory-reset", "--yes"]).unwrap();
+        assert!(args.yes);
+        let args = Args::try_parse_from(["sks3200", "restore", "backup.json", "--yes"]).unwrap();
+        assert!(args.yes);
+        let args = Args::try_parse_from(["sks3200", "set", "stp", "--action", "enable", "--yes"]).unwrap();
+        assert!(args.yes);
     }
 }
 
